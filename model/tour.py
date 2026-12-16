@@ -445,11 +445,9 @@ if os.getenv('SAVE_BLEND')=='1' or os.getenv('SCENE_ONLY')=='1':
     cam.location=(first['x']/1000,-first['y']/1000,first['height']/1000)
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=str(out/'studio-photoreal.blend'))
-if os.getenv('SCENE_ONLY')=='1':
-    raise SystemExit(0)
 rooms_env=os.getenv('ROOMS','')
 rooms_filter={z.strip() for z in rooms_env.split(',') if z.strip()}
-for shot in shots:
+for shot in ([] if os.getenv('SCENE_ONLY')=='1' else shots):
     name=shot['id']
     if os.getenv('ROOM') and name!=os.getenv('ROOM'): continue
     if rooms_filter and name not in rooms_filter: continue
