@@ -1,4 +1,4 @@
-import { reference } from './tour-reference.ts'
+import { capture360, reference } from './tour-reference.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Viewer, EquirectangularAdapter } from '@photo-sphere-viewer/core'
 import '@photo-sphere-viewer/core/index.css'
@@ -9,7 +9,7 @@ import {
   Download,
   Expand,
   Glasses,
-  Map,
+  Map as MapIcon,
   Settings2,
   X,
   RefreshCw,
@@ -19,17 +19,17 @@ import {
   Eye,
   EyeOff,
   Shrink,
+  Sparkles,
 } from 'lucide-react'
 import { build, type House } from './architecture.ts'
 import { initial, type Project } from './project.ts'
-import { shot, revision, zones, type Zone } from './tour-data.ts'
+import { shot, revision, zones, zoneNames, type Zone } from './tour-data.ts'
 import living from './panoramas/living.jpg?inline'
 import kitchen from './panoramas/kitchen.jpg?inline'
 import base from './panoramas/base.json'
 import './tour.css'
 
-const original = { living, kitchen }
-const names = { living: '거실', kitchen: '주방' }
+const original: Partial<Record<Zone, string>> = { living, kitchen }
 const rad = Math.PI / 180
 type Camera = ReturnType<typeof shot>
 function floorPlan(h: House) {
@@ -52,7 +52,11 @@ type Capture = {
 type Entry = { current?: Capture; previous?: Capture }
 const template = initial()
 const baseline = floorPlan(build(template.config, template.doorWidths, template.mirrored))
-const camera = (id: Zone) => base.cameras.find((c) => c.id === id)! as Camera
+const camera = (id: Zone, proj: Project) => {
+  const fromBase = (base.cameras as Camera[]).find((c) => c.id === id)
+  if (fromBase) return fromBase
+  return shot(proj, id, 1600)
+}
 function thumbnail(img: HTMLImageElement, yaw: number) {
   const c = document.createElement('canvas')
   c.width = 200
@@ -74,6 +78,47 @@ function thumbnail(img: HTMLImageElement, yaw: number) {
     )
   return c.toDataURL('image/jpeg', 0.82)
 }
+function dataUrlToBlob(dataUrl: string) {
+  const [header, body] = dataUrl.split(',')
+  const mime = header.match(/data:([^;]+)/)?.[1] ?? 'image/jpeg'
+  const bin = atob(body)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type: mime })
+}
+async function blobToCapture(
+  blob: Blob,
+  width: number,
+  project: Project,
+  id: Zone,
+  point: Camera,
+): Promise<Capture> {
+  const url = URL.createObjectURL(blob)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const nextZone = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
+    return {
+      plan: floorPlan(
+        build(
+          project.config,
+          project.doorWidths,
+          project.mirrored,
+          project.layouts[project.active].builtIns,
+        ),
+      ),
+      camera: point,
+      rev: revision(project),
+      image: blob,
+      width,
+      other: shot(project, nextZone, point.height),
+      thumbnail: thumbnail(img, point.yaw),
+    }
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
 async function photo(file: File, project: Project, id: Zone, height: number): Promise<Capture> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 48 * 1024 ** 2)
     throw Error('48MB 이하의 JPG, PNG, WebP를 선택해 주세요.')
@@ -85,6 +130,7 @@ async function photo(file: File, project: Project, id: Zone, height: number): Pr
     if (img.width !== 2 * img.height || img.width > 8192 || img.width < 1024)
       throw Error('가로 1,024~8,192px의 2:1 파노라마만 등록할 수 있어요.')
     const point = shot(project, id, height)
+    const nextZone = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
     return {
       plan: floorPlan(
         build(
@@ -98,15 +144,15 @@ async function photo(file: File, project: Project, id: Zone, height: number): Pr
       rev: revision(project),
       image: new Blob([await file.arrayBuffer()], { type: file.type }),
       width: img.width,
-      other: shot(project, id === 'living' ? 'kitchen' : 'living', height),
+      other: shot(project, nextZone, height),
       thumbnail: thumbnail(img, point.yaw),
     }
   } finally {
     URL.revokeObjectURL(url)
   }
 }
-function useImage(url: string, photo?: Capture) {
-  const src = useMemo(() => (photo ? URL.createObjectURL(photo.image) : url), [photo, url])
+function useImage(url?: string, photo?: Capture) {
+  const src = useMemo(() => (photo ? URL.createObjectURL(photo.image) : (url ?? '')), [photo, url])
   useEffect(
     () => () => {
       if (src.startsWith('blob:')) URL.revokeObjectURL(src)
@@ -127,13 +173,14 @@ export function PhotoTour({
   const dialog = useRef<HTMLDialogElement>(null),
     host = useRef<HTMLDivElement>(null),
     viewer = useRef<Viewer | null>(null)
-  const marker = useRef<HTMLButtonElement>(null),
+  const markers = useRef<Partial<Record<Zone, HTMLButtonElement | null>>>({}),
     cone = useRef<SVGGElement>(null)
   const [id, room] = useState<Zone>('living'),
     [settings, edit] = useState(false),
     [map, showMap] = useState(true)
   const [loaded, found] = useState(false)
   const [entries, update] = useState<Partial<Record<Zone, Entry>>>({}),
+    [liveShots, setLiveShots] = useState<Record<string, Capture>>({}),
     [draft, preview] = useState<Capture>()
   const [broken, fail] = useState(false),
     [notice, warn] = useState(''),
@@ -142,23 +189,54 @@ export function PhotoTour({
   const [immersive, hide] = useState(false),
     [loading, wait] = useState(true),
     [saving, busy] = useState(false)
+  const [blenderOk, setBlenderOk] = useState(false),
+    [blenderBusy, setBlenderBusy] = useState(false),
+    [renderMsg, setRenderMsg] = useState('')
   const layout = project.layouts[project.active],
     key = (z: Zone) => 'studio-vr-v1:' + layout.id + ':' + z
-  const other = id === 'living' ? 'kitchen' : 'living'
   const rev = useMemo(() => revision(project), [project])
-  const entry = entries[id],
-    current = draft ?? entry?.current
-  const stale = (current?.rev ?? base.revision) !== rev
-  const point = current?.camera ?? camera(id),
-    target = current?.other ?? camera(other)
-  const plan = current?.plan ?? baseline
-  const src = useImage(original[id], current)
-  const adjacent = useImage(original[other], entries[other]?.current)
-  const shotAngle = Math.atan2(target.x - point.x, point.y - target.y)
+  const liveKey = `${rev}:${id}:${height}`
+  const liveCap = liveShots[liveKey]
+  const entry = entries[id]
+  const entryMatchesRev = entry?.current?.rev === rev
+  // Prefer user/Blender-registered panorama when matching or explicitly saved; otherwise use instant 360 capture for modified/new rooms.
+  const activeCapture = draft ?? (entryMatchesRev ? entry?.current : undefined) ?? liveCap ?? (original[id] && rev === base.revision ? undefined : entry?.current)
+  const usingLiveCapture = !draft && !entryMatchesRev && !!liveCap
+  const stale = (entry?.current?.rev ?? base.revision) !== rev
+  const allCameras = useMemo(
+    () =>
+      zones.map((z) => {
+        if (entries[z]?.current?.camera) return entries[z]!.current!.camera
+        if (rev !== base.revision || !original[z]) {
+          try {
+            return shot(project, z, height)
+          } catch {
+            return camera(z, project)
+          }
+        }
+        return camera(z, project)
+      }),
+    [entries, project, rev, height],
+  )
+  const point = activeCapture?.camera ?? allCameras.find((c) => c.id === id) ?? camera(id, project)
+  const primaryLink = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
+  const plan = activeCapture?.plan ?? (rev !== base.revision ? floorPlan(build(project.config, project.doorWidths, project.mirrored, layout.builtIns)) : baseline)
+  const fallbackUrl = rev === base.revision ? original[id] : undefined
+  const src = useImage(fallbackUrl, activeCapture)
+  const adjKey = `${rev}:${primaryLink}:${height}`
+  const adjCap = entries[primaryLink]?.current ?? liveShots[adjKey]
+  const adjacent = useImage(rev === base.revision ? original[primaryLink] : undefined, adjCap)
+  const needAutoLive =
+    loaded &&
+    !draft &&
+    !entryMatchesRev &&
+    !liveCap &&
+    (rev !== base.revision || !original[id])
+
   // Retain the last requested destination while the panorama is crossfading.
   const queued = useRef<Zone | null>(null)
   const go = (next: Zone) => {
-    if (saving || draft) return
+    if (saving || blenderBusy || draft) return
     if (loading) {
       queued.current = next
       return
@@ -194,6 +272,12 @@ export function PhotoTour({
       .finally(() => {
         if (active) found(true)
       })
+    fetch('/api/render-tour/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { available?: boolean } | null) => {
+        if (active && data?.available) setBlenderOk(true)
+      })
+      .catch(() => {})
     return () => {
       active = false
       d.close()
@@ -224,8 +308,31 @@ export function PhotoTour({
       v.destroy()
     }
   }, [])
+  // Strategy 1: instantly capture user's actual 3D furniture & finishes in 360° whenever no matching Blender shot exists.
   useEffect(() => {
-    if (!loaded) return
+    if (!needAutoLive) return
+    let active = true
+    wait(true)
+    capture360(project, id, height, 1536)
+      .then(async (cap) => {
+        if (!active) return
+        const fullCap = await blobToCapture(cap.blob, cap.width, project, id, cap.camera)
+        if (!active) return
+        setLiveShots((prev) => ({ ...prev, [liveKey]: fullCap }))
+      })
+      .catch(() => {
+        if (active) {
+          fail(true)
+          warn('실시간 360° 파노라마를 생성하지 못했어요.')
+          wait(false)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [needAutoLive, liveKey, project, id, height])
+  useEffect(() => {
+    if (!loaded || !src) return
     const v = viewer.current!
     let active = true
     wait(true)
@@ -251,8 +358,8 @@ export function PhotoTour({
     }
   }, [src, point, loaded])
   useEffect(() => {
-    if (loading) return
-    if ((entries[other]?.current?.width ?? 4096) > 4096 && window.innerWidth < 800) return
+    if (loading || !adjacent) return
+    if ((adjCap?.width ?? 4096) > 4096 && window.innerWidth < 800) return
     const img = new Image()
     img.src = adjacent
     img.decode().catch(() => {})
@@ -268,36 +375,97 @@ export function PhotoTour({
         'transform',
         'rotate(' + p.yaw / rad + ' ' + point.x + ' ' + point.y + ')',
       )
-      const el = marker.current
-      if (!el) return
-      const pitch = -Math.atan2(point.height, Math.hypot(point.x - target.x, point.y - target.y))
-      const dot =
-        Math.cos(shotAngle - p.yaw) * Math.cos(pitch) * Math.cos(p.pitch) +
-        Math.sin(pitch) * Math.sin(p.pitch)
-      const xy = v.dataHelper.sphericalCoordsToViewerCoords({ yaw: shotAngle, pitch })
-      el.style.visibility =
-        dot > 0.01 && xy.x > 30 && xy.x < innerWidth - 30 && xy.y > 40 && xy.y < innerHeight - 15
-          ? 'visible'
-          : 'hidden'
-      el.style.left = xy.x + 'px'
-      el.style.top = xy.y + 'px'
+      for (const linkId of point.links) {
+        const el = markers.current[linkId]
+        const target = allCameras.find((c) => c.id === linkId)
+        if (!el || !target) continue
+        const shotAngle = Math.atan2(target.x - point.x, point.y - target.y)
+        const pitch = -Math.atan2(point.height, Math.hypot(point.x - target.x, point.y - target.y))
+        const dot =
+          Math.cos(shotAngle - p.yaw) * Math.cos(pitch) * Math.cos(p.pitch) +
+          Math.sin(pitch) * Math.sin(p.pitch)
+        const xy = v.dataHelper.sphericalCoordsToViewerCoords({ yaw: shotAngle, pitch })
+        el.style.visibility =
+          dot > 0.01 && xy.x > 30 && xy.x < innerWidth - 30 && xy.y > 40 && xy.y < innerHeight - 15
+            ? 'visible'
+            : 'hidden'
+        el.style.left = xy.x + 'px'
+        el.style.top = xy.y + 'px'
+      }
     }
     if (!loading) draw()
     v.addEventListener('render', draw)
     return () => v.removeEventListener('render', draw)
-  }, [point, target, loading, shotAngle, settings, map, immersive, draft])
-  async function save(change: Entry) {
+  }, [point, allCameras, loading, settings, map, immersive, draft])
+  async function save(change: Entry, targetZone: Zone = id) {
     busy(true)
     try {
-      await saveTour(key(id), change)
-      update({ ...entries, [id]: change })
-      preview(undefined)
-      warn('')
-      edit(false)
+      await saveTour(key(targetZone), change)
+      update((prev) => ({ ...prev, [targetZone]: change }))
+      if (targetZone === id) {
+        preview(undefined)
+        warn('')
+        edit(false)
+      }
     } catch {
       warn('저장 공간이 부족하거나 브라우저가 저장을 차단했어요.')
     } finally {
       busy(false)
+    }
+  }
+  async function runBlenderRender(targetZones: Zone[], quality: '2k' | '4k') {
+    if (!blenderOk || blenderBusy) return
+    setBlenderBusy(true)
+    warn('')
+    setRenderMsg(`Blender Cycles 준비 중 (${targetZones.length}개 공간)...`)
+    const poll = window.setInterval(async () => {
+      try {
+        const st = (await fetch('/api/render-tour/status').then((r) => r.json())) as {
+          done?: number
+          total?: number
+          currentZone?: Zone
+        }
+        if (st.total) {
+          const zLabel = st.currentZone ? zoneNames[st.currentZone] : ''
+          setRenderMsg(`Blender 초실사 렌더링 중 · ${st.done ?? 0}/${st.total} (${zLabel})`)
+        }
+      } catch {
+        // Ignore transient poll errors while Blender runs.
+      }
+    }, 900)
+    try {
+      const resp = await fetch('/api/render-tour', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project, zones: targetZones, height, quality }),
+      })
+      const json = (await resp.json()) as {
+        ok?: boolean
+        error?: string
+        results?: { id: Zone; width: number; dataUrl: string }[]
+      }
+      if (!resp.ok || !json.ok || !json.results?.length) {
+        throw new Error(json.error || 'Blender 렌더링 결과를 받지 못했어요.')
+      }
+      const nextEntries: Partial<Record<Zone, Entry>> = { ...entries }
+      for (const item of json.results) {
+        const blob = dataUrlToBlob(item.dataUrl)
+        const cam = shot(project, item.id, height)
+        const cap = await blobToCapture(blob, item.width, project, item.id, cam)
+        const nextEntry: Entry = { current: cap, previous: nextEntries[item.id]?.current }
+        await saveTour(key(item.id), nextEntry)
+        nextEntries[item.id] = nextEntry
+      }
+      update(nextEntries)
+      edit(false)
+      preview(undefined)
+      warn('')
+    } catch (err) {
+      warn((err as Error).message || 'Blender 렌더링에 실패했어요.')
+    } finally {
+      window.clearInterval(poll)
+      setBlenderBusy(false)
+      setRenderMsg('')
     }
   }
   const exit = () => {
@@ -310,18 +478,30 @@ export function PhotoTour({
     warn('')
   }
   function download() {
+    if (!src) return
     const link = document.createElement('a')
     link.download =
-      names[id] +
+      zoneNames[id] +
       '-360vr.' +
-      (current?.image.type === 'image/png'
+      (activeCapture?.image.type === 'image/png'
         ? 'png'
-        : current?.image.type === 'image/webp'
+        : activeCapture?.image.type === 'image/webp'
           ? 'webp'
           : 'jpg')
     link.href = src
     link.click()
   }
+  const headingStatus = draft
+    ? '검수 대기'
+    : entryMatchesRev
+      ? '등록 이미지 · ' + layout.name
+      : usingLiveCapture
+        ? rev !== base.revision
+          ? '실시간 360° · 갱신 필요'
+          : '실시간 360° · ' + layout.name
+        : stale
+          ? '갱신 필요 · ' + (entry?.current ? '이전 배치' : '기본 시안 A')
+          : 'Blender · ' + layout.name
   return (
     <dialog
       className="photoTour"
@@ -333,20 +513,27 @@ export function PhotoTour({
         else exit()
       }}
     >
-      <div className="tourFrame" aria-busy={loading}>
+      <div className="tourFrame" aria-busy={loading || needAutoLive}>
         <div className="tourImage" ref={host} />
 
-        {!loading && !broken && !draft && !immersive && (
-          <button
-            ref={marker}
-            className="tourSpot"
-            aria-label={names[other] + ' 이동'}
-            onClick={() => go(other)}
-          >
-            <ArrowUp />
-            <span>{names[other]}</span>
-          </button>
-        )}
+        {!loading &&
+          !broken &&
+          !draft &&
+          !immersive &&
+          point.links.map((linkId) => (
+            <button
+              key={linkId}
+              ref={(el) => {
+                markers.current[linkId] = el
+              }}
+              className="tourSpot"
+              aria-label={zoneNames[linkId] + ' 이동'}
+              onClick={() => go(linkId)}
+            >
+              <ArrowUp />
+              <span>{zoneNames[linkId]}</span>
+            </button>
+          ))}
         {!immersive && (
           <>
             <div className="tourHeading">
@@ -354,26 +541,28 @@ export function PhotoTour({
                 <ArrowLeft /> 편집기
               </button>
               <div>
-                <strong>{names[id]}</strong>
-                <span>
-                  {draft
-                    ? '검수 대기'
-                    : stale
-                      ? '갱신 필요 · ' + (current ? '이전 배치' : '기본 시안 A')
-                      : current
-                        ? '등록 이미지 · ' + layout.name
-                        : 'Blender · ' + layout.name}
-                </span>
+                <strong>{zoneNames[id]}</strong>
+                <span>{renderMsg || headingStatus}</span>
               </div>
             </div>
             <div className="tourTools tourGlass">
+              {blenderOk && (
+                <button
+                  disabled={blenderBusy}
+                  aria-label="Blender 초실사 렌더"
+                  title="현재 방 Blender 초실사 렌더 (2K)"
+                  onClick={() => runBlenderRender([id], '2k')}
+                >
+                  <Sparkles />
+                </button>
+              )}
               <button
                 aria-label="미니 평면도"
                 aria-pressed={map}
                 title="미니 평면도"
                 onClick={() => showMap(!map)}
               >
-                <Map />
+                <MapIcon />
               </button>
               <button title="360° VR 저장" aria-label="360° VR 저장" onClick={download}>
                 <Download />
@@ -437,15 +626,15 @@ export function PhotoTour({
                       fill="#93cdffb0"
                     />
                   </g>
-                  {[point, target].map((p) => (
+                  {allCameras.map((p) => (
                     <circle
                       key={p.id}
                       cx={p.x}
                       cy={p.y}
-                      r={p === point ? 325 : 270}
-                      fill={p === point ? '#207aff' : '#414b59'}
+                      r={p.id === id ? 325 : 240}
+                      fill={p.id === id ? '#207aff' : '#414b59'}
                       stroke="white"
-                      strokeWidth="118"
+                      strokeWidth="110"
                       onClick={() => go(p.id)}
                       style={{ cursor: 'pointer' }}
                     />
@@ -456,16 +645,28 @@ export function PhotoTour({
             {!draft && (
               <div className="tourNav vr-bar tourGlass">
                 <div className="vr-rooms">
-                  {zones.map((z) => (
-                    <button key={z} aria-pressed={id === z} onClick={() => go(z)}>
-                      <img
-                        src={entries[z]?.current?.thumbnail ?? original[z]}
-                        alt=""
-                        style={{ objectPosition: z === 'living' ? '93% center' : '47% center' }}
-                      />
-                      {names[z]}
-                    </button>
-                  ))}
+                  {zones.map((z) => {
+                    const thumb =
+                      entries[z]?.current?.thumbnail ??
+                      liveShots[`${rev}:${z}:${height}`]?.thumbnail ??
+                      original[z]
+                    return (
+                      <button key={z} aria-pressed={id === z} onClick={() => go(z)}>
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt=""
+                            style={{ objectPosition: z === 'living' ? '93% center' : '47% center' }}
+                          />
+                        ) : (
+                          <span className="tourThumbFallback" aria-hidden="true">
+                            {zoneNames[z]}
+                          </span>
+                        )}
+                        {zoneNames[z]}
+                      </button>
+                    )
+                  })}
                 </div>
                 <button title="실시간 3D" aria-label="실시간 3D" onClick={() => live(id, false)}>
                   <Move3d />
@@ -478,18 +679,20 @@ export function PhotoTour({
             {settings && (
               <section className="tourSettings tourGlass">
                 <div>
-                  <strong>{names[id]} 파노라마</strong>
+                  <strong>{zoneNames[id]} 파노라마</strong>
                   <button aria-label="닫기" onClick={() => edit(false)}>
                     <X />
                   </button>
                 </div>
                 <p>
-                  {stale
-                    ? '현재 시안과 배치가 달라요. 새 파노라마를 등록해 주세요.'
-                    : '현재 시안과 연결된 이미지예요.'}
+                  {usingLiveCapture
+                    ? '현재 배치를 실시간 360°로 보여주고 있어요. 아래 버튼으로 Blender 초실사로 바꿀 수 있어요.'
+                    : stale
+                      ? '현재 시안과 배치가 달라요. 새 파노라마를 등록해 주세요.'
+                      : '현재 시안과 연결된 이미지예요.'}
                 </p>
                 <small>
-                  {current?.width ?? 4096} × {(current?.width ?? 4096) / 2} px · 눈높이 {point.height} mm
+                  {activeCapture?.width ?? 4096} × {(activeCapture?.width ?? 4096) / 2} px · 눈높이 {point.height} mm
                 </small>
                 <label>
                   새 촬영 높이 (mm)
@@ -502,12 +705,37 @@ export function PhotoTour({
                     onChange={(e) => eye(e.target.valueAsNumber || 0)}
                   />
                 </label>
+                {blenderOk && (
+                  <>
+                    <button
+                      disabled={saving || blenderBusy}
+                      onClick={() => runBlenderRender([id], '2k')}
+                    >
+                      <Sparkles />
+                      현재 방 Blender 빠른 렌더 (2K)
+                    </button>
+                    <button
+                      disabled={saving || blenderBusy}
+                      onClick={() => runBlenderRender([id], '4k')}
+                    >
+                      <Sparkles />
+                      현재 방 Blender 초실사 렌더 (4K)
+                    </button>
+                    <button
+                      disabled={saving || blenderBusy}
+                      onClick={() => runBlenderRender([...zones], '2k')}
+                    >
+                      <Sparkles />
+                      전 공간(7개) Blender 일괄 렌더
+                    </button>
+                  </>
+                )}
                 <p>
                   도면 위쪽을 정면으로 렌더링한 2:1 이미지를 선택하세요. 등록 전 구조와 이음새를 확인할
                   수 있어요.
                 </p>
                 <button
-                  disabled={saving}
+                  disabled={saving || blenderBusy}
                   onClick={() => {
                     const link = document.createElement('a')
                     try {
@@ -527,7 +755,7 @@ export function PhotoTour({
                   렌더링용 시안 저장
                 </button>
                 <button
-                  disabled={saving}
+                  disabled={saving || blenderBusy}
                   onClick={async () => {
                     busy(true)
                     try {
@@ -551,7 +779,7 @@ export function PhotoTour({
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    disabled={saving}
+                    disabled={saving || blenderBusy}
                     onChange={async (e) => {
                       const file = e.target.files?.[0]
                       if (!file) return
@@ -571,7 +799,7 @@ export function PhotoTour({
                 </label>
                 {entry?.current && (
                   <button
-                    disabled={saving}
+                    disabled={saving || blenderBusy}
                     onClick={() => save({ current: entry.previous, previous: entry.current })}
                   >
                     <RefreshCw />
@@ -579,7 +807,10 @@ export function PhotoTour({
                   </button>
                 )}
                 {!entry?.current && entry?.previous && (
-                  <button disabled={saving} onClick={() => save({ current: entry.previous })}>
+                  <button
+                    disabled={saving || blenderBusy}
+                    onClick={() => save({ current: entry.previous })}
+                  >
                     등록 이미지 복원
                   </button>
                 )}

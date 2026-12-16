@@ -444,7 +444,7 @@ export class View {
       return { ok: false, reason: (e as Error).message || 'VR 세션을 시작할 수 없어요.' }
     }
   }
-  panorama360(): string {
+  panorama360(eyeHeight = 1550, width = 1536): string {
     if (!this.state) return ''
     const cubeRT = new T.WebGLCubeRenderTarget(512, {
       type: T.UnsignedByteType,
@@ -453,13 +453,13 @@ export class View {
       magFilter: T.LinearFilter,
     })
     const cubeCam = new T.CubeCamera(0.03, 60, cubeRT)
-    cubeCam.position.copy(cameraPoint(this.eye, 1550))
+    cubeCam.position.copy(cameraPoint(this.eye, eyeHeight))
     const prevTarget = this.renderer.getRenderTarget()
     const prevClip = this.renderer.clippingPlanes
     this.renderer.clippingPlanes = []
     cubeCam.update(this.renderer, this.scene)
-    const w = 1536
-    const h = 768
+    const w = width
+    const h = Math.round(width / 2)
     const outRT = new T.WebGLRenderTarget(w, h)
     const quadScene = new T.Scene()
     const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)

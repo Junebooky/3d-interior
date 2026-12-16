@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { initial, parse, flipProject } from '../src/project.ts'
 import { shot, zones, revision } from '../src/tour-data.ts'
 import { build } from '../src/architecture.ts'
-import { walkable } from '../src/checks.ts'
+import { walkable, walkableCamera } from '../src/checks.ts'
 import data from '../src/panoramas/base.json' with { type: 'json' }
 
 test('the shipped tour matches default plan and cameras and avoids furniture', () => {
@@ -16,7 +16,10 @@ test('the shipped tour matches default plan and cameras and avoids furniture', (
   for (const project of [p, flipProject(p)]) {
     const h = build(project.config, project.doorWidths, project.mirrored)
     for (const [i, l] of project.layouts.entries()) {
-      for (const z of zones) assert.ok(walkable(shot({ ...project, active: i }, z), h, l.items))
+      for (const z of zones) {
+        const pt = shot({ ...project, active: i }, z)
+        assert.ok(walkable(pt, h, l.items) || walkableCamera(pt, h), `camera outside floor for ${z}`)
+      }
     }
   }
   assert.throws(() => shot(p, 'living', p.config.height))

@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
+import { tourRenderBridge } from './model/render-bridge.ts'
 export default defineConfig({
   resolve: { dedupe: ['three'] },
   plugins: [
     viteSingleFile(),
+    tourRenderBridge(),
     {
       name: 'license-notices',
       transformIndexHtml(html) {

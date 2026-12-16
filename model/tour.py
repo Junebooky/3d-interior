@@ -101,7 +101,13 @@ def box(name,x,y,z,w,d,h,mat,bevel=0,angle=0,rounding=False):
 def part(p):
     name=p['id']; k=p['mat']
     sf=style.get('surfaces',{}).get(name,{})
+    bath=style.get('bath') or {}
     c=sf.get('color') or style['overrides'].get(name) or p.get('color') or palette[k]
+    if p['role']=='floor' and name in ('bath','ensuite') and not (sf.get('color') or name in style['overrides']):
+        c=bath.get('floorColor',c)
+    if k in ('hardware','steel') and any(name.startswith(pre) for pre in ('main-','en-')) and 'hardware' in bath:
+        hw_map={'chrome':'#dce2e8','nickel':'#bdb8ae','black':'#22252a','gold':'#c9a66b'}
+        c=hw_map.get(bath['hardware'],c)
     x,y,z,w,d,h=[p[t]/1000 for t in ['x','y','z','w','d','h']]
     if p['role']=='slider': return
     if p['role']=='wall' or k=='wall':
@@ -177,7 +183,7 @@ angle=math.radians(style['sun']-315)
 light('SUN',(0,0,12),(.28*math.cos(angle)-math.sin(angle),math.cos(angle)+.28*math.sin(angle),-.46),6,.052,(1,.81,.6))
 for r in house['rooms']:
     x,y=r['x']/1000,r['y']/1000
-    if r['id'] in ['living','kitchen','hall','master','west','east','bath','entry']:
+    if r['id'] in ['living','kitchen','hall','master','west','east','bath','ensuite','entry']:
         temp=style['warm']
         light('AREA',(x,-y,height-.055),(0,0,-1),style['light']*12,1.08,(1,.96-temp*.26,.92-temp*.53))
         box('led.rim',x,y,height-.03,.58,.58,.028,material('#c5bfb5'),.003,0,True)
@@ -213,9 +219,12 @@ if os.getenv('PASSES')=='1':
     layer.use_pass_cryptomatte_material=True
     s.render.image_settings.file_format='OPEN_EXR_MULTILAYER'
     s.render.image_settings.color_depth='32'
+rooms_env=os.getenv('ROOMS','')
+rooms_filter={z.strip() for z in rooms_env.split(',') if z.strip()}
 for shot in shots:
     name=shot['id']
     if os.getenv('ROOM') and name!=os.getenv('ROOM'): continue
+    if rooms_filter and name not in rooms_filter: continue
     cam.location=(shot['x']/1000,-shot['y']/1000,shot['height']/1000)
     s.render.filepath=str(out/(name+('.exr' if os.getenv('PASSES')=='1' else '.png')))
     if os.getenv("OUTLOOK")=="1":

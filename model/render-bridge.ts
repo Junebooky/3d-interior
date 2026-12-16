@@ -1,0 +1,181 @@
+import { execFile, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { resolve } from 'node:path'
+import { promisify } from 'node:util'
+import type { Plugin } from 'vite'
+import { parse } from '../src/project.ts'
+import { zones as allZones, type Zone } from '../src/tour-data.ts'
+
+const execFileAsync = promisify(execFile)
+
+function findBlender(): string | null {
+  const candidates = [
+    process.env.BLENDER_PATH,
+    '/Applications/Blender.app/Contents/MacOS/Blender',
+    '/usr/local/bin/blender',
+    '/opt/homebrew/bin/blender',
+  ].filter(Boolean) as string[]
+  for (const c of candidates) if (existsSync(c)) return c
+  return null
+}
+
+function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = []
+    let bytes = 0
+    req.on('data', (c: Buffer) => {
+      bytes += c.length
+      if (bytes > 16 * 1024 * 1024) {
+        reject(new Error('요청 크기가 너무 큽니다.'))
+        req.destroy()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => {
+      try {
+        resolveBody(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+      } catch {
+        reject(new Error('올바르지 않은 JSON 요청입니다.'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown) {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.end(JSON.stringify(body))
+}
+
+async function pngToJpegBase64(pngPath: string, jpgPath: string): Promise<string> {
+  if (process.platform === 'darwin' && existsSync('/usr/bin/sips')) {
+    await execFileAsync('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', pngPath, '--out', jpgPath])
+    return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
+  }
+  await execFileAsync('python3', [
+    '-c',
+    `from PIL import Image; Image.open(${JSON.stringify(pngPath)}).convert('RGB').save(${JSON.stringify(jpgPath)}, quality=90)`,
+  ])
+  return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
+}
+
+export function tourRenderBridge(): Plugin {
+  let busy = false
+  let progress = { done: 0, total: 0, currentZone: '' }
+
+  const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
+    middlewares.use(async (req, res, next) => {
+      const url = (req.url ?? '').split('?')[0]
+      if (url === '/api/render-tour/status' && req.method === 'GET') {
+        const blenderPath = findBlender()
+        sendJson(res, 200, { available: !!blenderPath, busy, ...progress })
+        return
+      }
+      if (url === '/api/render-tour' && req.method === 'POST') {
+        const blenderPath = findBlender()
+        if (!blenderPath) {
+          sendJson(res, 503, { ok: false, error: '이 PC에서 Blender를 찾을 수 없어요.' })
+          return
+        }
+        if (busy) {
+          sendJson(res, 409, { ok: false, error: '이미 Blender 렌더링이 진행 중이에요.' })
+          return
+        }
+        busy = true
+        try {
+          const payload = await readJsonBody(req)
+          const project = parse(JSON.stringify(payload.project))
+          const validSet = new Set<string>(allZones)
+          const requestedZones = Array.isArray(payload.zones)
+            ? payload.zones.filter((z): z is Zone => typeof z === 'string' && validSet.has(z))
+            : [...allZones]
+          const targetZones = requestedZones.length ? requestedZones : [...allZones]
+          const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
+          const quality = payload.quality === '4k' ? '4k' : '2k'
+          const width = quality === '4k' ? 4096 : 2048
+          const samples = quality === '4k' ? 28 : 10
+
+          const tourDir = resolve('artifacts/tour')
+          mkdirSync(tourDir, { recursive: true })
+          const reqPath = resolve(tourDir, 'live-request.json')
+          writeFileSync(reqPath, JSON.stringify(project))
+
+          for (const z of targetZones) {
+            for (const ext of ['.png', '.jpg']) {
+              const p = resolve(tourDir, `${z}${ext}`)
+              if (existsSync(p)) rmSync(p, { force: true })
+            }
+          }
+
+          progress = { done: 0, total: targetZones.length, currentZone: targetZones[0] }
+          await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height)])
+
+          const poll = setInterval(() => {
+            const doneCount = targetZones.filter((z) => existsSync(resolve(tourDir, `${z}.png`))).length
+            const nextZone = targetZones.find((z) => !existsSync(resolve(tourDir, `${z}.png`))) ?? targetZones.at(-1) ?? ''
+            progress = { done: doneCount, total: targetZones.length, currentZone: nextZone }
+          }, 500)
+
+          try {
+            await new Promise<void>((resolveRender, rejectRender) => {
+              const child = spawn(
+                blenderPath,
+                ['-b', '--factory-startup', '--python-exit-code', '1', '-P', 'model/tour.py'],
+                {
+                  env: {
+                    ...process.env,
+                    WIDTH: String(width),
+                    SAMPLES: String(samples),
+                    DENOISE: '1',
+                    ROOMS: targetZones.join(','),
+                  },
+                },
+              )
+              let stderr = ''
+              child.stderr?.on('data', (d) => {
+                stderr += String(d)
+              })
+              child.on('error', rejectRender)
+              child.on('exit', (code) => {
+                if (code === 0) resolveRender()
+                else rejectRender(new Error(`Blender 렌더 실패 (${code}): ${stderr.slice(-240)}`))
+              })
+            })
+          } finally {
+            clearInterval(poll)
+          }
+
+          const results: { id: Zone; width: number; dataUrl: string }[] = []
+          for (const z of targetZones) {
+            const pngPath = resolve(tourDir, `${z}.png`)
+            const jpgPath = resolve(tourDir, `${z}.jpg`)
+            if (!existsSync(pngPath)) continue
+            const dataUrl = await pngToJpegBase64(pngPath, jpgPath)
+            results.push({ id: z, width, dataUrl })
+          }
+          sendJson(res, 200, { ok: true, results })
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message || '렌더링 중 오류가 발생했어요.' })
+        } finally {
+          busy = false
+          progress = { done: 0, total: 0, currentZone: '' }
+        }
+        return
+      }
+      next()
+    })
+  }
+
+  return {
+    name: 'tour-render-bridge',
+    configureServer(server) {
+      attach(server.middlewares)
+    },
+    configurePreviewServer(server) {
+      attach(server.middlewares)
+    },
+  }
+}
