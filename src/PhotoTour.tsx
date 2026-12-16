@@ -155,16 +155,29 @@ export function PhotoTour({
   const src = useImage(original[id], current)
   const adjacent = useImage(original[other], entries[other]?.current)
   const shotAngle = Math.atan2(target.x - point.x, point.y - target.y)
+  // Retain the last requested destination while the panorama is crossfading.
+  const queued = useRef<Zone | null>(null)
   const go = (next: Zone) => {
-    if (saving || draft || loading) return
+    if (saving || draft) return
+    if (loading) {
+      queued.current = next
+      return
+    }
     if (next === id) {
       viewer.current?.rotate({ yaw: point.yaw * rad, pitch: point.pitch * rad })
       return
     }
     edit(false)
     warn('')
+    wait(true)
     room(next)
   }
+  useEffect(() => {
+    if (loading || !queued.current) return
+    const next = queued.current
+    queued.current = null
+    go(next)
+  }, [loading])
   useEffect(() => {
     const d = dialog.current!
     d.showModal()

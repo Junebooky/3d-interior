@@ -18,11 +18,11 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   await expect(dialog.locator('.tourHeading')).toContainText('Blender')
   await expect(dialog.locator('.tourPlan')).toBeVisible()
   await button('주방').click()
-  await ready()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('주방')
+  // A second request while the first panorama is still transitioning must not be dropped.
   await button('거실').click()
+  await expect(dialog.locator('.tourHeading strong')).toHaveText('거실', { timeout: 15000 })
   await ready()
-  await expect(dialog.locator('.tourHeading strong')).toHaveText('거실')
   await page.mouse.move(612, 436)
   await page.mouse.wheel(0, 190)
   await button('이미지 관리').click()
