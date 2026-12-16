@@ -25,7 +25,17 @@ import {
   SquareDashed,
   Box,
 } from 'lucide-react'
-import { defaults, limits, doorNames, type DoorWidths, type Config, type House } from './architecture.ts'
+import {
+  chains,
+  detail,
+  masterClear,
+  defaults,
+  limits,
+  doorNames,
+  type DoorWidths,
+  type Config,
+  type House,
+} from './architecture.ts'
 import { inspect, inside } from './checks.ts'
 import { catalog, validUrl, type Item, type Kind } from './project.ts'
 import { readModel, dispose } from './geometry.ts'
@@ -160,10 +170,14 @@ export function Library({ add }: { add: (k: Kind) => void }) {
   )
 }
 export function Architecture({
+  group,
+  highlight,
   house,
   save,
 }: {
   house: House
+  group: string
+  highlight: (group: string) => void
   save: (v: Config, w: DoorWidths) => void
 }) {
   const [c, edit] = useState(house.config)
@@ -173,14 +187,77 @@ export function Architecture({
     c.west - (c.outside + c.inside) / 2,
     c.east - c.inside,
     c.living - c.inside,
-    c.master - (c.inside + c.outside) / 2,
+    masterClear(c),
   ]
   return (
     <>
-      <p>도면 숫자는 벽 중심선 간 거리로 가정했어요. 모든 시안에 공통으로 적용돼요.</p>
+      <h3>56A 확장형 · 상세 치수</h3>
+      <p>공간을 선택하면 현재 적용된 길이를 평면에서 볼 수 있어요. 단위는 mm예요.</p>
+      <div className="columns two detailGroups">
+        {['거실', '안방 · 드레스룸', '침실 · 발코니', '주방 · 욕실'].map((name) => (
+          <button
+            key={name}
+            aria-pressed={group === name}
+            onClick={() => highlight(group === name ? '' : name)}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {group && (
+        <div className="dimensionList">
+          {house.dimensions
+            .filter((d) => d.group === group)
+            .map((d) => (
+              <div className="line" key={d.name}>
+                {d.name}
+                <b>{d.mm.toLocaleString('ko-KR')}</b>
+              </div>
+            ))}
+          {group === '거실' && (
+            <p>
+              소파 벽은 걸레받이 {detail.living.base} 위로 {house.config.height - detail.living.base},
+              아트월은 걸레받이 없이 높이 {house.config.height}예요.
+            </p>
+          )}
+          {group === '안방 · 드레스룸' && (
+            <p>
+              안방은 도면의 침실 1이에요. 창 쪽 합계 3,350을 기준으로 삼고 수납장 쪽은 80 들어간 것으로
+              추정했어요.
+            </p>
+          )}
+          {group === '침실 · 발코니' && (
+            <p>앱의 침실 1과 2는 도면의 침실 2와 3이에요. 창과 문은 틀을 포함한 구간이에요.</p>
+          )}
+          {group === '주방 · 욕실' && (
+            <p>냉장고장 높이 {detail.kitchen.height} · 1,000과 800은 나란한 두 구간으로 해석했어요.</p>
+          )}
+        </div>
+      )}
+      <p>벽 두께와 창틀은 추정값이에요. 변경은 모든 시안에 적용돼요.</p>
+      <details>
+        <summary>도면의 위아래 기준 폭</summary>
+        {(
+          [
+            ['상단', chains.north],
+            ['하단', chains.south],
+          ] as const
+        ).map(([name, chain]) => (
+          <p key={name}>
+            {name} · {(house.mirrored ? [...chain].reverse() : chain).join(' + ')} ={' '}
+            {chain.reduce((a, b) => a + b, 0).toLocaleString('ko-KR')} mm
+          </p>
+        ))}
+        <p>
+          도면에서 두 합계가 610 mm 달라요. 가로 기준은 하단을 따르고 벽과 창은 상세 치수를 우선했어요.
+        </p>
+      </details>
       <section>
         <h3>실측한 안쪽 폭 · mm</h3>
-        <p>양쪽 벽의 안쪽 면 사이를 재서 입력하세요. 벽 두께를 더해 아래 기준선 간격도 조정해요.</p>
+        <p>
+          양쪽 벽의 안쪽 면 사이를 재서 입력하세요. 안방은 창 쪽을 기준으로 해요. 아래 기준 폭도 함께
+          바뀌어요.
+        </p>
         <div className="columns two">
           {(['west', 'east', 'living', 'master'] as const).map((k, i) => (
             <Field
@@ -200,7 +277,7 @@ export function Architecture({
         </div>
       </section>
       <section>
-        <h3>기준선과 높이 · mm</h3>
+        <h3>기준 치수와 높이 · mm</h3>
         <div className="columns two">
           {keys.map((k) => {
             const [name, min, max] = limits[k]
@@ -344,6 +421,28 @@ export function Detail({
         {issues.length ? <TriangleAlert /> : <Check />}
         <div>{issues.length ? issues.map((x) => <div key={x}>{x}</div>) : '모델상 간섭 없음'}</div>
       </div>
+      {f.kind === 'fridge' && (
+        <div className="dimensionList">
+          <b>냉장고장과 제품 비교 · mm</b>
+          <p>
+            도면상 한 칸을 기준으로 제품의 설치 여유를 포함해 비교해요. 위치와 회전은 별도로 확인하세요.
+          </p>
+          {(
+            [
+              ['가로', detail.kitchen.fridge, f.w + 2 * f.side],
+              ['깊이', detail.kitchen.depth, f.d + f.back],
+              ['높이', detail.kitchen.height, f.h + f.top],
+            ] as const
+          ).map(([label, size, used]) => (
+            <div className="line" key={label}>
+              {label} {size}
+              <b className={used > size ? 'shortfall' : ''}>
+                {Math.abs(size - used)} {used <= size ? '여유' : label === '깊이' ? '돌출' : '초과'}
+              </b>
+            </div>
+          ))}
+        </div>
+      )}
       <TextField label="제품명" value={f.name} change={(v) => update({ name: v.trim() || f.name })} />
       {fields(
         [

@@ -1,9 +1,11 @@
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
-import { build, defaults } from '../src/architecture.ts'
+import { build, defaults, migrateConfig } from '../src/architecture.ts'
 mkdirSync('artifacts', { recursive: true })
 const project = process.argv[2] && JSON.parse(readFileSync(process.argv[2], 'utf8'))
 const data = build(
-  { ...defaults, ...(project?.config ?? project) },
+  project?.config
+    ? migrateConfig({ ...defaults, ...project.config }, project.planRevision)
+    : { ...defaults, ...project },
   project?.doorWidths,
   project?.mirrored ?? true,
 )

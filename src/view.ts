@@ -20,6 +20,7 @@ export type ViewState = {
   lid: boolean
   labels: boolean
   selected: string
+  dimensionGroup: string
   measuring: boolean
   points: Point[]
 }
@@ -89,10 +90,32 @@ export class View {
     const r = h.rooms.find((r) => r.id === room)
     this.target = r ? { x: r.x, y: r.y } : { x: h.w / 2, y: h.d / 2 }
     this.scale = r ? Math.min(3.8, h.w / (Math.max(r.w, r.d) * 1.25)) : 1
+    if (this.state.dimensionGroup) {
+      const ends = h.dimensions
+        .filter((d) => d.group === this.state.dimensionGroup)
+        .flatMap((d) => [d.p, d.q])
+      const x = ends.map((p) => p.x),
+        y = ends.map((p) => p.y)
+      this.target = {
+        x: (Math.max(...x) + Math.min(...x)) / 2,
+        y: (Math.max(...y) + Math.min(...y)) / 2,
+      }
+      const ratio = this.width / Math.max(1, this.height)
+      this.scale = clamp(
+        Math.max(h.w + 1400, (h.d + 1480) * ratio) /
+          Math.max(
+            Math.max(...x) - Math.min(...x) + 2200,
+            (Math.max(...y) - Math.min(...y) + 2000) * ratio,
+          ),
+        1,
+        3.6,
+      )
+    }
     this.az = h.mirrored ? -0.33 : 0.33
     this.el = 1.08
     this.yaw = 0
     this.pitch = -0.12
+    this.walk.zoom = 1
     if (this.state.mode === 'walk') {
       const place = r ?? h.rooms[0]
       for (let i = 0; i < 20; i++) {
@@ -121,7 +144,8 @@ export class View {
     const prev = this.state
     this.state = next
     const { house: h, layout: l, mode } = next
-    if (!prev || prev.mode !== mode || prev.house !== h) this.reset()
+    if (!prev || prev.mode !== mode || prev.house !== h || prev.dimensionGroup !== next.dimensionGroup)
+      this.reset()
     if (
       !prev ||
       prev.mode !== mode ||
@@ -197,6 +221,8 @@ export class View {
       this.walk.position.copy(cameraPoint(this.eye, 1550))
       this.walk.rotation.set(this.pitch, -this.yaw, 0, 'YXZ')
       this.walk.updateProjectionMatrix()
+      const output = this.host.parentElement?.querySelector('output.walkZoom')
+      if (output) output.textContent = Math.round(this.walk.zoom * 100) + '%'
     } else {
       const c = this.ortho,
         plan = mode === '2D',
@@ -244,7 +270,8 @@ export class View {
     this.request()
   }
   zoom(mult: number) {
-    this.scale = clamp(this.scale * mult, 0.48, 7)
+    if (this.state.mode === 'walk') this.walk.zoom = clamp(this.walk.zoom * mult, 0.6, 3)
+    else this.scale = clamp(this.scale * mult, 0.48, 7)
     this.request()
   }
   step(x: number, y: number) {
@@ -401,6 +428,11 @@ export class View {
       tag({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, text, color, 'white')
     }
     if (mode === '2D' || selected) for (const door of house.doors) arc(door, '#866c48')
+    if (mode === '2D' && this.state.dimensionGroup) {
+      for (const d of house.dimensions.filter((d) => d.group === this.state.dimensionGroup))
+        dims(d.p, d.q, d.mm.toLocaleString('ko-KR'), blue)
+      return
+    }
     if (labels && !selected && !this.state.measuring && this.width > 520) {
       for (const r of house.rooms) {
         if (
@@ -421,9 +453,13 @@ export class View {
       }
     }
     if (mode === '2D') {
-      for (const r of house.rooms.filter((r) => ['west', 'east', 'living', 'master'].includes(r.id))) {
-        const y = house.d + 300
-        dims({ x: r.x - r.w / 2, y }, { x: r.x + r.w / 2, y }, String(Math.round(r.w)), ink)
+      const c = house.config,
+        y = house.d + 300
+      let x = house.mirrored ? house.w : 0
+      for (const width of [c.west, c.east, c.living, c.master]) {
+        const x2 = x + (house.mirrored ? -width : width)
+        dims({ x, y }, { x: x2, y }, String(width), ink)
+        x = x2
       }
     }
     const f = layout.items.find((item) => item.id === selected)

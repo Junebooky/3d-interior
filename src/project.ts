@@ -1,7 +1,14 @@
-import { defaults, build, type DoorWidths, type Rect, type Config } from './architecture.ts'
+import {
+  defaults,
+  build,
+  migrateConfig,
+  type DoorWidths,
+  type Rect,
+  type Config,
+} from './architecture.ts'
 export const catalog = [
   ['sofa', '패브릭 소파', 2800, 950, 850, '#b4bca9', 7200, 6320, 0],
-  ['fridge', '냉장고', 910, 880, 1850, '#adc2c4', 6120, 2950, 0],
+  ['fridge', '냉장고', 910, 880, 1850, '#adc2c4', 6000, 2390, -90],
   ['bed', '퀸 침대', 1550, 2060, 970, '#d4b6a0', 10650, 5750, 90],
   ['dining', '식탁', 1450, 800, 745, '#b68156', 6480, 4350, 0],
   ['chair', '의자', 460, 500, 840, '#ad7655', 6250, 4870, 180],
@@ -88,6 +95,7 @@ export function create(kind: Kind): Item {
 export type Layout = { name: string; items: Item[]; style: Style }
 export type Project = {
   version: 1
+  planRevision?: string
   mirrored: boolean
   config: Config
   doorWidths?: DoorWidths
@@ -113,6 +121,7 @@ export function flipProject(p: Project): Project {
 export function initial(): Project {
   return flipProject({
     version: 1,
+    planRevision: '56A',
     mirrored: false,
     config: { ...defaults },
     layouts: [
@@ -149,6 +158,8 @@ export function parse(input: string): Project {
       !!p.layouts[p.active] &&
       p.layouts.length <= 50,
   )
+  p.config = migrateConfig(p.config, p.planRevision)
+  p.planRevision = '56A'
   build(p.config, p.doorWidths)
   for (const l of p.layouts) {
     const s = l.style

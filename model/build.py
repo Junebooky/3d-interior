@@ -151,7 +151,8 @@ camera.data.type='ORTHO'
 def setup(top):
     point(camera,(0,0,24) if top else (-6 if data.get('mirrored') else 6,-13,22))
     if top: camera.rotation_euler=(0,0,0)
-    camera.data.ortho_scale=W+1.35 if top else W+4.6
+    # Leave room for the swung front door and the dressing return.
+    camera.data.ortho_scale=max(W+2.55,(D+1.2)*1600/1160) if top else W+4.6
     if top: camera.location.x += .40 if data.get('mirrored') else -.40
     scene.render.resolution_x=1600
     scene.render.resolution_y=1160 if top else 1260

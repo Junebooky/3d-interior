@@ -84,7 +84,7 @@ test('two point measurement, style, doors and walk', async ({ page: p }) => {
   await frame(p)
   await p.mouse.click(550, 540)
   await p.mouse.click(750, 540)
-  const scale = Math.max((14.1 * 1360) / 1195, (10.18 * 1360) / (834 - 165))
+  const scale = Math.max((14.1 * 1360) / 1195, (10.48 * 1360) / (834 - 165))
   const mm = parseInt((await p.locator('.measure').innerText()).replaceAll(',', ''))
   expect(Math.abs(mm - Math.round((200 * scale * 1000) / 1360))).toBeLessThanOrEqual(1)
   await button(p, '가구').click()
@@ -208,4 +208,54 @@ test('left master is default, toggle reflects furniture in every layout and pers
   await button(p, '다시 실행').click()
   await button(p, '공간').click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('walk wheel down zooms in, up zooms out, with limits and reset', async ({ page: p }) => {
+  await p.goto('/')
+  await ready(p)
+  await button(p, '1인칭').click()
+  const stage = p.locator('.viewport'),
+    output = p.locator('.walkZoom')
+  await expect(output).toHaveText('100%')
+  await stage.hover()
+  const capture = () => stage.locator('canvas').first().screenshot()
+  const before = await capture()
+  await p.mouse.wheel(0, 200)
+  await expect(output).toHaveText('130%')
+  expect((await capture()).equals(before)).toBe(false)
+  await p.mouse.wheel(0, -200)
+  await expect(output).toHaveText('100%')
+  await p.mouse.wheel(0, -1500)
+  await expect(output).toHaveText('60%')
+  await p.mouse.wheel(0, 2500)
+  await expect(output).toHaveText('300%')
+  await button(p, '시점 초기화').click()
+  await expect(output).toHaveText('100%')
+  await button(p, '확대').click()
+  await expect(output).toHaveText('120%')
+  await button(p, '축소').click()
+  await expect(output).toHaveText('100%')
+  await p.screenshot({ path: 'test-results/wheel.png' })
+})
+test('detail groups and fridge comparison on mirrored 56A', async ({ page: p }) => {
+  await p.goto('/')
+  await ready(p)
+  await button(p, '치수').click()
+  await expect(p.getByLabel('안방 안쪽')).toHaveValue('3350')
+  for (const [group, mm, index] of [
+    ['거실', '3,530', 1],
+    ['안방 · 드레스룸', '2,650', 2],
+    ['침실 · 발코니', '2,250', 3],
+    ['주방 · 욕실', '1,540', 4],
+  ] as const) {
+    await p.locator('.detailGroups button').filter({ hasText: group }).click()
+    await expect(p.locator('.dimensionList')).toContainText(mm)
+    await frame(p)
+    await p.screenshot({ path: 'test-results/detail' + index + '.png' })
+  }
+  await button(p, '가구').click()
+  await p.locator('.catalog button').nth(1).click()
+  await expect(p.locator('.dimensionList')).toContainText('60 돌출')
+  await enter(p, '높이', '1981')
+  await expect(p.locator('.result')).toContainText('냉장고장 높이 부족')
 })

@@ -1,6 +1,31 @@
 import schema from '../model/apartment.schema.json' with { type: 'json' }
+export const chains = schema.drawingChains
+export const detail = schema.detail56A
 export const defaults = { ...schema.grid, ...schema.assumed }
 export type Config = typeof defaults
+export function migrateConfig(config: Config, revision?: string) {
+  if (revision) return config
+  return {
+    ...config,
+    ensuite: config.ensuite === 2320 ? defaults.ensuite : config.ensuite,
+    height:
+      config.height === 2300 && Math.max(config.windowTop, config.doorTop) <= defaults.height
+        ? defaults.height
+        : config.height,
+  }
+}
+// The dimension string across the window describes finished faces. Keep the
+// original lower grid for layout coordinates and apply only its calibration delta.
+export function masterClear(c: Config) {
+  const m = detail.suite
+  return (
+    m.pier +
+    m.window +
+    m.end +
+    (c.master - defaults.master) +
+    (defaults.inside + defaults.outside - c.inside - c.outside) / 2
+  )
+}
 export type Point = { x: number; y: number }
 export type Rect = Point & { w: number; d: number; a: number }
 export type Part = Rect & { id: string; role: string; mat: string; z: number; h: number; shape: string }
@@ -85,8 +110,46 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
   const e = c.west + c.east,
     l = e + c.living,
     u = c.utility + c.bath,
-    v = u + c.hall,
-    b = v + c.bed
+    i = c.inside / 2,
+    o = c.outside / 2,
+    v = u + c.hall + c.inside,
+    b = v + i + c.bed + o
+  const { bedroom: bed, living, suite, kitchen: k } = detail
+  const bedTop = v + i,
+    bedEnd = b - o,
+    slider = bedEnd + i,
+    balconyEnd = slider + i + bed.balconyDepth,
+    balconyAxis = balconyEnd + o,
+    balconyLeft = c.west + (c.east - bed.balconyWidth) / 2,
+    balconyRight = balconyLeft + bed.balconyWidth,
+    suiteTop = u + i,
+    suiteEnd = suiteTop + c.mainDepth,
+    suiteLeft = l + i,
+    suiteRight = suiteLeft + masterClear(c),
+    reveal = suite.bathWall + suite.dressing + suite.cabinet - masterClear(defaults),
+    storageRight = suiteRight + reveal,
+    storageLeft = storageRight - suite.cabinet,
+    bathRight = Math.min(suiteLeft + suite.bathWall, storageLeft - 680),
+    dressingLeft = bathRight,
+    dressingRight = storageLeft,
+    livingEnd =
+      bedEnd +
+      (defaults.mainDepth + living.wall - suite.shared - defaults.hall - defaults.bed - defaults.inside),
+    wallStart = livingEnd - living.wall,
+    fridgeY = suiteTop - k.fridge - k.adjacent,
+    counterBottom = suiteTop - k.aisle,
+    counterRight = l - i,
+    counterCorner = counterRight - 630
+  // Resolve the two local dimension chains from their own wall faces.
+  // The 80 mm difference at the dressing return is a small reveal.
+  const bathAxis = bathRight - i
+  const livingDoorStart = Math.max(suiteTop + 30, wallStart - 880)
+  if (
+    wallStart - livingDoorStart < 440 ||
+    suiteEnd + o >= livingEnd ||
+    storageRight - suiteRight > c.outside
+  )
+    throw Error('안방 문이나 수납 공간이 부족해요. 안방·침실·복도 치수를 확인하세요.')
   const X = warp([
     [0, 0],
     [2700, c.west],
@@ -94,7 +157,8 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     [5500, e + (c.living - c.kitchen) / 3],
     [5700, l - c.kitchen],
     [9100, l],
-    [12500, l + c.master],
+    [10600, bathAxis],
+    [12500, suiteRight + o],
   ])
   const Y = warp([
     [0, 0],
@@ -102,15 +166,19 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     [3630, u],
     [4780, v],
     [7780, b],
-    [8700, b + 920],
+    [8180, livingEnd + o],
+    [8700, balconyAxis],
   ])
   const suiteY = warp([
     [0, 0],
-    [1310, u - c.ensuite],
+    [1310, u - i - c.ensuite - o],
     [3630, u],
-    [7330, u + c.mainDepth],
-    [8180, b + 400],
+    [7330, suiteEnd + o],
+    [8180, livingEnd + o],
   ])
+  const fridgeX = X(5500) + i
+  const span = (x: number, y: number, right: number, bottom: number) =>
+    rect((x + right) / 2, (y + bottom) / 2, right - x, bottom - y)
   const parts: Part[] = [],
     solid: (Rect & { id: string })[] = [],
     doors: Swing[] = [],
@@ -143,7 +211,12 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     number,
     number,
   ][]) {
-    const r = bounds(x, y, x2, y2, x >= 9100)
+    let r = bounds(x, y, x2, y2, x >= 9100)
+    if (id === 'balcony') r = span(balconyLeft - o, slider, balconyRight + o, balconyAxis)
+    if (id === 'east') r = span(c.west, v, e, slider)
+    if (id === 'dress') r = span(bathAxis, suiteY(2750), Math.max(suiteRight + o, storageRight), u)
+    if (id === 'entry') r = span(0, u, o + bed.entryWall, v)
+    if (id === 'hall') r = span(o + bed.entryWall, u, e, v)
     rooms.push({ ...r, id, name, mat })
     box(id, 'floor', mat, r.x, r.y, r.w, r.d, -88, 88)
     box(id + '.lid', 'ceiling', 'ceiling', r.x, r.y, r.w, r.d, c.height, 80)
@@ -162,8 +235,38 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     const hor = dir === 'h',
       th = ext ? c.outside : c.inside
     const ty = (hor ? lo : f) >= 9100 || id === 'kitchen-e' ? suiteY : Y
-    const axis = hor ? ty(f) : X(f),
-      along = hor ? X : ty
+    const along = hor ? X : ty
+    let axis = hor ? ty(f) : X(f),
+      start = along(lo) - th / 2,
+      end = along(hi) + th / 2
+    if (id === 'east-s') axis = slider
+    if (id === 'balcony-w' || id === 'balcony-e') {
+      axis = id === 'balcony-w' ? balconyLeft - o : balconyRight + o
+      start = slider
+    }
+    if (id === 'balcony-s') {
+      start = balconyLeft - c.outside
+      end = balconyRight + c.outside
+    }
+    if (id === 'living-w') start = wallStart
+    if (id === 'suite-w') end = suiteEnd + o
+    if (id === 'return') start = suiteEnd + o
+    if (id === 'bath-e') start = fridgeY - c.inside
+    if (id === 'utility-s') end = X(5500)
+    if (id === 'utility-e') end = fridgeY - c.inside
+    if (id === 'ensuite-s') end = bathRight
+    if (id === 'dressing') {
+      start = bathRight
+      end = storageRight + o
+    }
+    if (id === 'entry-cab') end = Y(3250)
+    if (id === 'ensuite-e') end = u
+    if (id === 'bed-divider') end = bedEnd
+    if (id === 'entry-s') end = X(3200)
+    if (id === 'west-s') end = c.west + i
+    if (id === 'east-s') start = c.west - i
+
+    if (id === 'master-s' || id === 'suite-n') start = l - i
     const line = (
       key: string,
       role: string,
@@ -186,16 +289,71 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     const wall = (a: number, b: number) => {
       if (a >= b) return
       const key = id + '.segment' + segment++
+      if (id === 'east' && b === suiteTop && storageRight > suiteRight) {
+        const turn = suiteY(2750)
+        line(key, 'wall', 'wall', a, turn, th, 0, H, true)
+        line(key + '.inset', 'wall', 'wall', turn, b, th, 0, H, true, storageRight - suiteRight)
+        return
+      }
       line(key, 'wall', 'wall', a, b, th, 0, H, true)
-      for (const s of [-1, 1])
-        line(key + '.base' + s, 'trim', 'trim', a, b, 12, 0, 75, false, (s * th) / 2)
+      for (const s of [-1, 1]) {
+        if (s === -1 && (id === 'suite-w' || id === 'return')) continue
+        const height = id === 'living-w' && s === 1 ? living.base : 75
+        line(key + '.base' + s, 'trim', 'trim', a, b, 12, 0, height, false, (s * th) / 2)
+      }
     }
-    let last = along(lo) - th / 2
+    let last = start
     for (const [type, left, right, hinge = 1, side = 1] of ops) {
       let a = along(left),
         b = along(right)
       const key = id + '.' + left,
         door = type === 'door'
+      // Source keys stay stable so calibrated doorway IDs survive revisions.
+      const centered = (mid: number, width: number) => {
+        a = mid - width / 2
+        b = mid + width / 2
+      }
+      if (id === 'west') {
+        a = suiteTop + 80
+        b = v - i - 80
+      }
+      if (id === 'living-s') centered((e + l) / 2, living.window)
+      if (id === 'master-s') {
+        a = suiteLeft + suite.pier
+        b = a + suite.window
+      }
+      if (id === 'east' && left === 3850) {
+        a = suiteTop
+        b = a + suite.sideWindow
+      }
+      if (id === 'west-s') centered((o + c.west - i) / 2, bed.window)
+      if (id === 'east-s') centered((c.west + e) / 2, bed.slider)
+      if (id === 'balcony-s') centered((c.west + e) / 2, bed.slider)
+      if (id === 'bed-divider') {
+        a = bedTop + bed.entryDepth
+        b = bedEnd
+      }
+      if (id === 'bed-n') {
+        const first = left === 1860
+        b = (first ? c.west : e) - i - 60
+        a = Math.min((first ? o : c.west + i) + bed.entryWall, b - 550)
+      }
+      if (id === 'bath-s') {
+        b = fridgeX - k.bathWall
+        a = Math.max(X(3200) + o + 25, b - 680)
+      }
+      if (id === 'suite-w') {
+        a = livingDoorStart
+        b = wallStart
+      }
+      if (id === 'utility-e') {
+        b = fridgeY - c.inside - 30
+        a = Math.max(Y(700) + i + 30, b - 730)
+      }
+      if (id === 'dressing') {
+        a = bathRight + 30
+        b = storageLeft - 30
+      }
       // Opening widths are measured between jambs. Each jamb extends 20 mm inside.
       if (door && Object.hasOwn(widths, key)) {
         const width = widths[key]
@@ -208,6 +366,8 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
         if (crossesHall || crossesDress || a < last + th || b > along(hi) - th / 2)
           throw Error(doorNames[key] + ' 문이 벽 구간을 벗어나요.')
       }
+      if (door && (b - a < 440 || a < last || b > end))
+        throw Error(doorNames[key] + ' 문을 설치할 폭이 부족해요.')
       wall(last, a)
       last = b
       const sill = type === 'high' ? 1120 : type === 'window' ? c.sill : 0,
@@ -278,8 +438,24 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
           true,
         )
     }
-    wall(last, along(hi) + th / 2)
+    wall(last, end)
   }
+  const cap = span(fridgeX, fridgeY - c.inside, fridgeX + k.depth, fridgeY)
+  solid.push({ ...cap, id: 'fridge-end' })
+  box('fridge-end', 'fixture', 'wall', cap.x, cap.y, cap.w, cap.d, 0, H)
+  const niche = span(fridgeX, fridgeY, fridgeX + k.depth, suiteTop)
+  box(
+    'bath-e.fridge-head',
+    'header',
+    'cabinet',
+    niche.x,
+    niche.y,
+    niche.w,
+    niche.d,
+    k.height,
+    H - k.height,
+  )
+  box('fridge-joint', 'fixture', 'hardware', niche.x, fridgeY + k.fridge, niche.w, 4, 0, 2)
   for (const [id, kind, x, y, x2, y2, h0] of schema.fixed as [
     string,
     string,
@@ -289,8 +465,14 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     number,
     number,
   ][]) {
-    const r = bounds(x, y, x2, y2, x >= 9100),
-      h = h0 === 2300 ? H : h0
+    let r = bounds(x, y, x2, y2, x >= 9100)
+    const h = h0 === 2300 ? H : h0
+    if (id === 'storage-core') r = span(X(950) + 12, Y(3250), o + bed.entryWall, u - i)
+    if (id === 'counter-e') r = span(counterCorner, o, l - Math.max(i, o), counterBottom - 600)
+    if (id === 'counter-n') r = span(X(5700) + i, o + 10, counterCorner, o + 625)
+    if (id === 'counter-s')
+      r = span(counterRight - k.peninsula, counterBottom - 600, counterRight, counterBottom)
+    if (id === 'dress-storage') r = span(storageLeft, suiteY(2750) + i, storageRight, suiteTop - 20)
     solid.push({ ...r, id })
     const add = (
       key: string,
@@ -377,6 +559,71 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     } else add('core', kind === 'shaft' ? 'wall' : 'cabinet', 0, 0, w, d, 0, h)
   }
   const w = l + c.master
+  const dimensions: { group: string; name: string; p: Point; q: Point; mm: number }[] = []
+  function dim(group: string, name: string, x: number, y: number, x2: number, y2: number) {
+    dimensions.push({
+      group,
+      name,
+      p: { x, y },
+      q: { x: x2, y: y2 },
+      mm: Math.round(Math.hypot(x2 - x, y2 - y)),
+    })
+  }
+  const entry = '침실 · 발코니',
+    main = '안방 · 드레스룸',
+    lounge = '거실',
+    cook = '주방 · 욕실'
+  for (const [index, mid] of [c.west / 2, (c.west + e) / 2].entries()) {
+    const left = index ? c.west + i : o,
+      right = index ? e - i : c.west - i
+    const label = '침실 ' + (index + 1)
+    const opening = parts.find((p) => p.id === (index ? 'east-s.3240.track' : 'west-s.680.track'))!
+    const jamb = parts.find((p) => p.id === (index ? 'bed-n.4540.jamb0' : 'bed-n.1860.jamb0'))!
+    dim(entry, label + ' 출입구 옆', left, bedTop + 150, jamb.x, bedTop + 150)
+    dim(entry, label + ' 깊이', left + 190, bedTop, left + 190, bedEnd)
+    dim(entry, label + ' 입구 쪽', right - 240, bedTop, right - 240, bedTop + bed.entryDepth)
+    dim(entry, label + ' 안쪽', right - 240, bedTop + bed.entryDepth, right - 240, bedEnd)
+    dim(
+      entry,
+      label + (index ? ' 발코니 문' : ' 창'),
+      opening.x - opening.w / 2,
+      bedEnd - 160,
+      opening.x + opening.w / 2,
+      bedEnd - 160,
+    )
+    if (index) dim(entry, '발코니 깊이', mid + 820, slider + i, mid + 820, balconyEnd)
+  }
+  dim(entry, '발코니 폭', balconyLeft, balconyEnd - 300, balconyRight, balconyEnd - 300)
+  const artStart = parts.find((p) => p.id === 'suite-w.3810.jamb1')!.y
+  dim(lounge, '소파 벽', e + i + 210, wallStart, e + i + 210, livingEnd)
+  dim(lounge, '아트월', l - i - 210, artStart, l - i - 210, livingEnd)
+  dim(
+    lounge,
+    '거실 창',
+    (e + l - living.window) / 2,
+    livingEnd - 150,
+    (e + l + living.window) / 2,
+    livingEnd - 150,
+  )
+  dim(main, '거실 쪽 벽', suiteLeft + 200, artStart, suiteLeft + 200, suiteEnd)
+  dim(main, '측면 창', suiteRight - 160, suiteTop, suiteRight - 160, suiteTop + suite.sideWindow)
+  dim(main, '측면 벽', suiteRight - 160, suiteTop + suite.sideWindow, suiteRight - 160, suiteEnd)
+  const sillY = suiteEnd - 140
+  dim(main, '창 옆 짧은 벽', suiteLeft, sillY, suiteLeft + suite.pier, sillY)
+  dim(main, '안방 창', suiteLeft + suite.pier, sillY, suiteLeft + suite.pier + suite.window, sillY)
+  dim(main, '창 옆 긴 벽', suiteLeft + suite.pier + suite.window, sillY, suiteRight, sillY)
+  dim(main, '욕실 쪽 벽', suiteLeft, suiteTop + 310, bathRight, suiteTop + 310)
+  dim(main, '욕실 벽 끝 구간', bathRight - suite.bathEnd, suiteTop - 200, bathRight, suiteTop - 200)
+  dim(main, '드레스룸 입구', dressingLeft, suiteTop + 100, dressingRight, suiteTop + 100)
+  dim(main, '붙박이장', storageLeft, suiteTop - 170, storageRight, suiteTop - 170)
+  dim(cook, '냉장고장 깊이', fridgeX, suiteTop + 150, fridgeX + k.depth, suiteTop + 150)
+  dim(cook, '냉장고 구간', fridgeX + 400, fridgeY, fridgeX + 400, fridgeY + k.fridge)
+  dim(cook, '옆 구간', fridgeX + 400, fridgeY + k.fridge, fridgeX + 400, suiteTop)
+  dim(cook, '조리대 끝 폭', counterRight - k.peninsula, counterBottom, counterRight, counterBottom)
+  dim(cook, '주방 통로', counterRight - 240, counterBottom, counterRight - 240, suiteTop)
+  const bathJamb = parts.find((p) => p.id === 'bath-s.3550.jamb1')!
+  dim(cook, '공용 욕실 바깥 벽', bathJamb.x, suiteTop + 150, fridgeX, suiteTop + 150)
+
   if (mirrored) {
     // Reflect physical coordinates once, before rendering, picking or testing clearance.
     // Rectangles rotate around their local centre. Sweep angles are absolute rays.
@@ -384,12 +631,16 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       obj.x = w - obj.x
       obj.a = obj.a === 0 ? 0 : -obj.a
     }
+    for (const d of dimensions) {
+      d.p.x = w - d.p.x
+      d.q.x = w - d.q.x
+    }
     for (const hinge of doors) {
       hinge.x = w - hinge.x
       hinge.start = 180 - hinge.start
       hinge.end = 180 - hinge.end
     }
   }
-  return { parts, rooms, solid, doors, widths, mirrored, config: c, w, d: b + 920 }
+  return { parts, rooms, solid, doors, widths, mirrored, config: c, w, d: balconyAxis, dimensions }
 }
 export type House = ReturnType<typeof build>

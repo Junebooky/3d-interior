@@ -4,20 +4,20 @@ import { build, defaults, distance, rect, validateConfig } from '../src/architec
 import { inspect, intersects, gap, sweep, snap, walkable } from '../src/checks.ts'
 import { flipProject, reflectItem, catalog, create, initial, parse, validUrl } from '../src/project.ts'
 const home = build()
-test('unique shells and nominal spans in millimetres', () => {
+test('unique shells and floor slabs including wall bearings in millimetres', () => {
   assert.equal(new Set(home.parts.map((p) => p.id)).size, home.parts.length)
   assert.ok(home.parts.every((r) => r.w > 0 && r.d > 0 && r.h > 0))
   assert.deepEqual(
     home.rooms.filter((r) => ['living', 'master', 'west', 'east'].includes(r.id)).map((r) => [r.w, r.d]),
     [
-      [3700, 4550],
-      [2700, 3000],
-      [2700, 3000],
-      [3400, 3700],
+      [3700, 4730],
+      [2700, 3150],
+      [2700, 3120],
+      [3500, 3850],
     ],
   )
   assert.equal(home.doors.length, 7)
-  assert.equal(home.rooms.find((r) => r.id === 'hall')!.d, 1150)
+  assert.equal(home.rooms.find((r) => r.id === 'hall')!.d - defaults.inside, 1150)
 })
 test('Pythagorean ruler', () => assert.equal(distance({ x: 3000, y: 5000 }, { x: 6000, y: 9000 }), 5000))
 test('nonintersecting parallel oblique furniture and crossing axes', () => {
@@ -35,14 +35,14 @@ test('clear travel checks whole leading edge and ignores flush contact', () => {
 test('door sweeps and furniture that blocks an arc without touching its hinge', () => {
   const d = home.doors[1]
   assert.ok(sweep(rect(2140, 5100, 160, 180), d))
-  assert.ok(!sweep(rect(2160, 5470, 50, 40), d))
+  assert.ok(!sweep(rect(2160, 5620, 50, 40), d))
   assert.ok(!sweep(rect(2020, 4560, 80, 80), d))
   const f = { ...create('chair'), x: 2170, y: 5150 }
   assert.ok(inspect(f, [f], home).issues.includes('출입문 열림 간섭'))
 })
 test('fridge swing, drawer extension and side clearances are evaluated independently', () => {
   const f = create('fridge'),
-    chair = { ...create('chair'), x: f.x - 300, y: f.y + 650, w: 100, d: 100 }
+    chair = { ...create('chair'), x: f.x + 650, y: f.y + 300, w: 100, d: 100 }
   assert.deepEqual(inspect(f, [f, chair], home).issues, ['냉장고 문 열림 간섭'])
   assert.deepEqual(inspect({ ...f, open: 0 }, [f, chair], home).issues, [])
   const drawer = create('drawers')
@@ -138,5 +138,78 @@ test('legacy layouts migrate once and mirrored and original orientations both ro
       roomX('living') < roomX('east') &&
       roomX('east') < roomX('west'),
   )
-  assert.equal(roomX('entry'), 11610)
+  assert.equal(roomX('entry'), 11590)
+})
+
+test('56A openings, wall faces and millimetre chains correspond to the detailed drawing', () => {
+  const part = (id: string) => home.parts.find((p) => p.id === id)!
+  const minY = (id: string) => part(id).y - part(id).d / 2,
+    maxY = (id: string) => part(id).y + part(id).d / 2
+  const minX = (id: string) => part(id).x - part(id).w / 2,
+    maxX = (id: string) => part(id).x + part(id).w / 2
+  assert.equal(minY('living-s.segment0') - minY('living-w.segment0'), 3530)
+  assert.equal(minY('living-s.segment0') - minY('suite-w.segment1'), 3530)
+  assert.equal(part('living-w.segment0.base1').h, 100)
+  assert.equal(part('living-w.segment0').h - 100, 2150)
+  assert.equal(part('suite-w.segment1').h, 2250)
+  assert.equal(
+    home.parts.some((p) => p.id === 'suite-w.segment1.base-1'),
+    false,
+  )
+  assert.equal(minY('master-s.segment0') - minY('suite-w.segment1'), 2650)
+  assert.equal(minY('master-s.segment0') - maxY('ensuite-s.segment0'), 3700)
+  assert.equal(minY('ensuite-s.segment0') - maxY('suite-n.segment0'), 2230)
+  assert.equal(minX('master-s.9370.track') - maxX('suite-w.segment1'), 200)
+  assert.equal(minX('east.segment2') - maxX('master-s.9370.track'), 850)
+  assert.equal(minX('dress-storage.core') - maxX('ensuite-s.segment0'), 980)
+  assert.equal(part('dress-storage.core').w, 720)
+  assert.equal(minY('west-s.segment0') - maxY('bed-n.segment0'), 3000)
+  assert.equal(minY('east-s.segment0') - maxY('bed-n.segment1'), 3000)
+  assert.equal(minY('balcony-s.segment0') - maxY('east-s.segment1'), 830)
+  assert.equal(minX('balcony-e.segment0') - maxX('balcony-w.segment0'), 2250)
+  assert.equal(part('bed-divider.4950.track').d, 2150)
+  assert.deepEqual(
+    ['living-s.5860', 'master-s.9370', 'east-s.3240', 'west-s.680'].map((id) => part(id + '.track').w),
+    [3000, 2300, 1800, 1500],
+  )
+  assert.equal(part('counter-s.slab').w, 1540)
+  assert.equal(maxY('ensuite-s.segment0') - maxY('counter-s.slab'), 1200)
+  assert.equal(maxX('bath-s.segment1') - minX('bath-s.segment1'), 1630)
+  const mirror = build(defaults, {}, true)
+  assert.equal(mirror.dimensions.length, 31)
+  home.dimensions.forEach((d, i) => {
+    const flipped = mirror.dimensions[i]
+    assert.equal(flipped.mm, d.mm)
+    assert.equal(flipped.p.x + d.p.x, mirror.w)
+    assert.equal(flipped.q.x + d.q.x, mirror.w)
+    assert.equal(distance(d.p, d.q), d.mm)
+  })
+})
+test('fridge envelope, height clearance and mirror use the same physical recess', () => {
+  for (const mirrored of [true, false]) {
+    const h = build(defaults, {}, mirrored)
+    const head = h.parts.find((p) => p.id === 'bath-e.fridge-head')!
+    assert.deepEqual([head.w, head.d, head.z], [820, 1800, 1980])
+    const f = create('fridge'),
+      item = mirrored ? reflectItem(f, h.w) : f
+    assert.deepEqual(inspect({ ...item, top: 130 }, [], h).issues, [])
+    assert.deepEqual(inspect({ ...item, top: 131 }, [], h).issues, ['냉장고장 높이 부족'])
+    assert.deepEqual(
+      inspect({ ...item, x: mirrored ? 5500 : 7000, y: 4700, h: 2000, open: 0 }, [], h).issues,
+      [],
+    )
+  }
+})
+test('old reference heights migrate once, user overrides survive', () => {
+  const p = initial()
+  delete p.planRevision
+  p.config.ensuite = 2320
+  p.config.height = 2300
+  const migrated = parse(JSON.stringify(p))
+  assert.deepEqual(migrated.config, defaults)
+  migrated.config.ensuite = 2320
+  assert.deepEqual(parse(JSON.stringify(migrated)), migrated)
+  p.config.height = 2450
+  p.config.ensuite = 2410
+  assert.deepEqual(parse(JSON.stringify(p)).config, p.config)
 })

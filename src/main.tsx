@@ -114,6 +114,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const [tool, setTool] = useState<Tool>('select'),
     [selected, select] = useState(''),
     [mode, setMode] = useState<Mode>('3D')
+  const [dimensionGroup, showDimensions] = useState('')
   const [points, mark] = useState<Point[]>([]),
     [snapSize, grid] = useState(10),
     [stick, magnet] = useState(true)
@@ -156,6 +157,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     selected,
     points,
     measuring: tool === 'meter',
+    dimensionGroup: tool === 'config' ? dimensionGroup : '',
   }
   const toast = (s: string) => {
     notify(s)
@@ -182,6 +184,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }
   function choose(id = '') {
     select(id)
+    showDimensions('')
     setTool(id ? 'detail' : 'select')
     mark([])
     paint('')
@@ -283,7 +286,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const v = view.current
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
-      if (v.state.mode !== 'walk') v.zoom(Math.exp(-e.deltaY * 0.0013))
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? node.clientHeight : 1)
+      v.zoom(Math.exp(pixels * (v.state.mode === 'walk' ? 0.0013 : -0.0013)))
     }
     node.addEventListener('wheel', wheel, { passive: false })
     node.addEventListener('badmodel', () => toast('모델을 열 수 없어 기본 형상으로 표시합니다.'))
@@ -412,8 +416,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
       } else if (tool === 'detail') choose()
       else if (tool === 'select') {
         const room = house.rooms.find((r) => inside(g.ground, r))
-        if (room)
-          toast(room.name + ' · 기준선 ' + Math.round(room.w) + ' × ' + Math.round(room.d) + ' mm')
+        if (room) toast(room.name + ' · 치수 메뉴에서 벽과 창의 길이를 확인하세요.')
       }
     }
   }
@@ -602,22 +605,24 @@ function App({ start, problem }: { start: Project; problem: string }) {
           ))}
         </div>
         <div className="zooms glass">
-          {mode !== 'walk' && (
-            <>
-              <button title="축소" onClick={() => actionView(0.84)}>
-                <Minus />
-              </button>
-              <button title="확대" onClick={() => actionView(1.2)}>
-                <Plus />
-              </button>
-              <i />
-            </>
-          )}
-          <button title="전체 보기" onClick={() => view.current?.reset()}>
+          <button title="축소" onClick={() => actionView(1 / 1.2)}>
+            <Minus />
+          </button>
+          {mode === 'walk' && <output aria-label="1인칭 배율" className="walkZoom" />}
+          <button title="확대" onClick={() => actionView(1.2)}>
+            <Plus />
+          </button>
+          <i />
+          <button
+            title={mode === 'walk' ? '시점 초기화' : '전체 보기'}
+            onClick={() => view.current?.reset()}
+          >
             <Focus />
           </button>
         </div>
-        {mode === 'walk' && <div className="walkHint">드래그로 시선 변경 · WASD 또는 방향키로 이동</div>}
+        {mode === 'walk' && (
+          <div className="walkHint">휠 아래로 확대 · 위로 축소　|　드래그로 시선 변경 · WASD로 이동</div>
+        )}
       </div>
       {panel && (
         <aside key={tool + (tool === 'detail' ? selected : '')}>
@@ -643,6 +648,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
             {tool === 'config' && (
               <Architecture
                 house={house}
+                group={dimensionGroup}
+                highlight={(group) => {
+                  setMode('2D')
+                  ceiling(false)
+                  showDimensions(group)
+                }}
                 save={(v, widths) => {
                   try {
                     build(v, widths)
@@ -951,7 +962,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   <h3>빠른 조작</h3>
                   <p>
                     빈 곳을 끌어 회전하고, 우클릭 드래그로 화면을 옮겨요. 휠은 확대·축소예요. 2D에서는
-                    바로 끌어서 화면을 옮겨요.
+                    바로 끌어서 화면을 옮겨요. 1인칭은 휠을 아래로 돌리면 확대되고 위로 돌리면 축소돼요.
                   </p>
                   <p>
                     가구를 잡아 옮기고 R로 회전하세요. 방향키는 설정한 간격만큼, Alt와 함께 누르면 1 mm씩

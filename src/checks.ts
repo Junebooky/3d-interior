@@ -94,11 +94,15 @@ export function inspect(f: Item, items: Item[], home: House) {
   const blocks = [...home.solid, ...other]
   if (![...corners(f), f].every((p) => atFloor(p, home))) issues.add('집 경계를 벗어났어요')
   if (f.h + f.top > home.config.height) issues.add('천장 높이 부족')
+  const fridgeHead = home.parts.find((p) => p.id === 'bath-e.fridge-head')!
+  if (intersects(f, fridgeHead) && f.h + f.top > fridgeHead.z) issues.add('냉장고장 높이 부족')
   if (home.solid.some((b) => intersects(f, b))) issues.add('벽 또는 고정 설비와 겹침')
   if (f.kind !== 'rug' && home.doors.some((s) => sweep(f, s))) issues.add('출입문 열림 간섭')
   if (
     f.kind !== 'rug' &&
-    home.parts.some((p) => p.role === 'header' && intersects(f, p) && p.z < f.h + f.top)
+    home.parts.some(
+      (p) => p.role === 'header' && p !== fridgeHead && intersects(f, p) && p.z < f.h + f.top,
+    )
   )
     issues.add('개구부 높이 부족')
   for (const b of other) {

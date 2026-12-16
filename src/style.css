@@ -806,3 +806,44 @@ button.primary {
     bottom: 126px;
   }
 }
+
+.walkZoom {
+  font-size: 12px;
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #33435a;
+}
+.walkHint {
+  pointer-events: none;
+}
+
+.detailGroups button {
+  background: var(--soft);
+  padding: 11px 4px;
+  font-size: 13px;
+}
+.detailGroups button[aria-pressed='true'] {
+  color: white;
+  background: #245ee3;
+}
+.dimensionList {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.dimensionList .line {
+  font-variant-numeric: tabular-nums;
+  padding: 6px 0;
+}
+.dimensionList b {
+  color: #2454b0;
+}
+.dimensionList .shortfall {
+  color: #b24819;
+}
+.dimensionList p {
+  margin: 8px 0 0;
+}
