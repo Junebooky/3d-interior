@@ -420,7 +420,7 @@ export function PhotoTour({
       busy(false)
     }
   }
-  async function runBlenderRender(targetZones: Zone[], quality: '2k' | '4k') {
+  async function runBlenderRender(targetZones: Zone[], quality: '2k' | '4k' | '8k') {
     if (!loaded || !blenderOk || blenderBusy || saving || draft) return
     setBlenderBusy(true)
     warn('')
@@ -724,6 +724,13 @@ export function PhotoTour({
                     >
                       <Sparkles />
                       현재 방 Blender 참고 렌더 (4K)
+                    </button>
+                    <button
+                      disabled={saving || blenderBusy}
+                      onClick={() => runBlenderRender([id], '8k')}
+                    >
+                      <Sparkles />
+                      현재 방 Blender 최종 렌더 (8K)
                     </button>
                     <button
                       disabled={saving || blenderBusy}
