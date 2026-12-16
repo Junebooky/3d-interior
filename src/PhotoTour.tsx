@@ -347,7 +347,7 @@ export function PhotoTour({
     )
       return
     autoAttempted.current.add(liveKey)
-    void runBlenderRender([id], '2k')
+    void runBlenderRender([id], '4k')
   }, [loaded, blenderOk, blenderBusy, saving, draft, entryMatchesRev, usingLiveCapture, liveKey, id])
   useEffect(() => {
     if (!loaded || !src) return
@@ -741,10 +741,10 @@ export function PhotoTour({
                     </button>
                     <button
                       disabled={saving || blenderBusy}
-                      onClick={() => runBlenderRender([...zones], '2k')}
+                      onClick={() => runBlenderRender([...zones], '4k')}
                     >
                       <Sparkles />
-                      전 공간(7개) Blender 일괄 렌더
+                      전 공간(7개) Blender 일괄 렌더 (4K)
                     </button>
                   </>
                 )}

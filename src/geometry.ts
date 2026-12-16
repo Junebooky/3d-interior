@@ -541,13 +541,13 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
 }
 export function createInteriorLights(h: House, s: Style, mode: Mode) {
   const group = new T.Group()
-  if (mode === '2D' || s.photoreal === false) return group
+  if (mode !== 'walk' || s.photoreal === false) return group
   const warmCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), s.warm)
   const ceilY = Math.max(1.8, (h.config.height - 90) / 1000)
   for (const r of h.rooms) {
     if (!['living', 'master', 'bath'].includes(r.id)) continue
     const isBath = r.id === 'bath'
-    const base = isBath ? 1.35 : r.id === 'living' ? 1.55 : 1.15
+    const base = isBath ? 0.75 : r.id === 'living' ? 0.65 : 0.55
     const light = new T.PointLight(warmCol, base, isBath ? 4.8 : 7.5, 1.5)
     light.position.set(r.x / 1000, ceilY, r.y / 1000)
     light.userData.baseIntensity = base
@@ -794,6 +794,8 @@ export function furniture(f: Item) {
     if (!mats.has(key)) {
       const opacity = opts?.opacity
       const transparent = opacity !== undefined && opacity < 1
+      const metalness =
+        opts?.metalness ?? (f.material === '금속' ? 0.32 : f.material === '가죽' ? 0.04 : 0)
       mats.set(
         key,
         new T.MeshStandardMaterial({
@@ -807,9 +809,8 @@ export function furniture(f: Item) {
                 : f.material === '금속'
                   ? 0.34
                   : 0.62),
-          metalness:
-            opts?.metalness ??
-            (f.material === '금속' ? 0.32 : f.material === '가죽' ? 0.04 : 0),
+          metalness,
+          envMapIntensity: metalness > 0.25 || transparent ? 0.85 : 0.16,
           transparent,
           opacity: opacity ?? 1,
           depthWrite: !transparent,

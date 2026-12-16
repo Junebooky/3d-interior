@@ -113,9 +113,9 @@ export function tourRenderBridge(): Plugin {
             : [...allZones]
           const targetZones = requestedZones.length ? requestedZones : [...allZones]
           const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
-          const quality = payload.quality === '4k' ? '4k' : '2k'
+          const quality = payload.quality === '2k' ? '2k' : '4k'
           const width = quality === '4k' ? 4096 : 2048
-          const samples = quality === '4k' ? 32 : 16
+          const samples = quality === '4k' ? 24 : 16
 
           const tourDir = resolve('artifacts/tour')
           mkdirSync(tourDir, { recursive: true })

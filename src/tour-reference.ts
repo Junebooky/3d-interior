@@ -83,7 +83,7 @@ export async function capture360(project: Project, zone: Zone, height: number, w
     await Promise.all([...view.models.values()].map((m) => m.ready))
     const gl = view.renderer.getContext()
     const isSoft = /swiftshader|llvmpipe/i.test(String(gl.getParameter(gl.RENDERER) ?? ''))
-    const actualWidth = width ?? (isSoft ? 1536 : 3072)
+    const actualWidth = width ?? (isSoft ? 1536 : 4096)
     const dataUrl = view.panorama360(camera.height, actualWidth)
     return { camera, dataUrl, blob: dataUrlToBlob(dataUrl), width: actualWidth }
   } finally {

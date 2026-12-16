@@ -105,8 +105,8 @@ export class View {
     this.renderer.domElement.setAttribute('aria-label', '인테리어 편집 화면')
     this.overlay.className = 'overlay'
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-    this.renderer.toneMapping = T.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.04
+    this.renderer.toneMapping = T.NeutralToneMapping
+    this.renderer.toneMappingExposure = 0.90
     this.renderer.outputColorSpace = T.SRGBColorSpace
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFSoftShadowMap
@@ -116,7 +116,7 @@ export class View {
       this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
       pmrem.dispose()
       this.scene.environment = this.envRT.texture
-      this.scene.environmentIntensity = 0.52
+      this.scene.environmentIntensity = 0.18
     } catch {
       // Fallback gracefully when headless context omits float/PMREM extensions.
     }
@@ -402,9 +402,9 @@ export class View {
     if (lampLevel > 0) sunCol.lerp(new T.Color(0x47546b), lampLevel * 0.78)
     this.sun.color.copy(sunCol)
     this.hemi.color.copy(sunCol)
-    this.hemi.intensity = (mode === 'walk' ? 2.15 : 1.75) * st.light * (1 - 0.78 * lampLevel)
-    this.sun.intensity = 1.65 * st.light * (1 - 0.86 * lampLevel)
-    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.52 * (1 - 0.72 * lampLevel)
+    this.hemi.intensity = (mode === 'walk' ? 1.55 : 1.28) * st.light * (1 - 0.78 * lampLevel)
+    this.sun.intensity = 1.25 * st.light * (1 - 0.86 * lampLevel)
+    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.18 * (1 - 0.72 * lampLevel)
     const warmLightCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), st.warm)
     for (const child of this.interiorLightsGroup.children) {
       if (child instanceof T.PointLight) {
@@ -449,7 +449,7 @@ export class View {
     const gl = this.renderer.getContext()
     const isSoft = /swiftshader|llvmpipe/i.test(String(gl.getParameter(gl.RENDERER) ?? ''))
     const cubeSize = isSoft ? 512 : 1024
-    const w = width ?? (isSoft ? 1536 : 3072)
+    const w = width ?? (isSoft ? 1536 : 4096)
     const h = Math.round(w / 2)
     const cubeRT = new T.WebGLCubeRenderTarget(cubeSize, {
       type: isSoft ? T.UnsignedByteType : T.HalfFloatType,
@@ -477,9 +477,19 @@ export class View {
         uniform float exposure;
         varying vec2 vUv;
         const float PI = 3.14159265359;
-        vec3 aces(vec3 x) {
-          x *= 0.6;
-          return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        vec3 pbrNeutral(vec3 color) {
+          const float startCompression = 0.8 - 0.04;
+          const float desaturation = 0.15;
+          float x = min(color.r, min(color.g, color.b));
+          float offset = x < 0.08 ? x - 6.25 * x * x : 0.04;
+          color -= offset;
+          float peak = max(color.r, max(color.g, color.b));
+          if (peak < startCompression) return color;
+          const float d = 1.0 - startCompression;
+          float newPeak = 1.0 - d * d / (peak + d - startCompression);
+          color *= newPeak / peak;
+          float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
+          return mix(color, vec3(newPeak), g);
         }
         vec3 toSrgb(vec3 c) {
           vec3 lo = c * 12.92;
@@ -491,7 +501,7 @@ export class View {
           float lat = (vUv.y - 0.5) * PI;
           vec3 dir = vec3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon));
           vec4 sampleCol = textureCube(tCube, dir);
-          vec3 col = toSrgb(aces(sampleCol.rgb * exposure));
+          vec3 col = toSrgb(pbrNeutral(max(sampleCol.rgb * exposure, vec3(0.0))));
           gl_FragColor = vec4(col, 1.0);
         }
       `,

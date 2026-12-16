@@ -41,13 +41,14 @@ s.render.resolution_x=W=int(os.getenv('WIDTH','4096'))
 s.render.resolution_y=W//2
 s.render.image_settings.file_format='PNG'
 s.render.image_settings.color_mode='RGB'
-s.view_settings.view_transform='AgX'
-s.view_settings.look='AgX - Medium High Contrast'
+s.view_settings.view_transform='Khronos PBR Neutral'
+s.view_settings.look='None'
+s.view_settings.exposure=-0.18
 s.world=bpy.data.worlds.new('Daylight')
 s.world.use_nodes=True
 bg=s.world.node_tree.nodes['Background']
 bg.inputs[0].default_value=(.56,.75,1,1)
-bg.inputs[1].default_value=1.45
+bg.inputs[1].default_value=1.15
 random.seed(51)
 mats={}
 def linear(c):
@@ -198,19 +199,19 @@ def light(kind,pos,aim,power,size,col):
     return data
 height=house['config']['height']/1000
 angle=math.radians(style['sun']-315)
-light('SUN',(0,0,12),(.28*math.cos(angle)-math.sin(angle),math.cos(angle)+.28*math.sin(angle),-.46),6,.052,(1,.81,.6))
+light('SUN',(0,0,12),(.28*math.cos(angle)-math.sin(angle),math.cos(angle)+.28*math.sin(angle),-.46),4.5,.052,(1,.81,.6))
 for r in house['rooms']:
     x,y=r['x']/1000,r['y']/1000
     if r['id'] in ['living','kitchen','hall','master','west','east','bath','ensuite','entry']:
         temp=style['warm']
-        light('AREA',(x,-y,height-.055),(0,0,-1),style['light']*12,1.08,(1,.96-temp*.26,.92-temp*.53))
+        light('AREA',(x,-y,height-.055),(0,0,-1),style['light']*9.5,1.08,(1,.96-temp*.26,.92-temp*.53))
         box('led.rim',x,y,height-.03,.58,.58,.028,material('#c5bfb5'),.003,0,True)
-        box('led',x,y,height-.034,.55,.55,.006,material('#fff3e5',glow=3*style['light']),.002,0,True)
+        box('led',x,y,height-.034,.55,.55,.006,material('#fff3e5',glow=2.4*style['light']),.002,0,True)
     if r['id']=='living':
-        win=light('AREA',(x,-y-r['d']/2000-.24,1.15),(0,1,-.24),95,2.9,(.78,.89,1))
+        win=light('AREA',(x,-y-r['d']/2000-.24,1.15),(0,1,-.24),72,2.9,(.78,.89,1))
         win.shape='RECTANGLE'; win.size_y=1.86
     if r['id']=='kitchen':
-        light('AREA',(x,.22,1.66),(0,-1,-.23),48,1,(.78,.89,1))
+        light('AREA',(x,.22,1.66),(0,-1,-.23),38,1,(.78,.89,1))
 # A synthetic skyline, kept outside the measured apartment.
 for side in [-1,1]:
     for i in range(-9,10):
