@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build, defaults, distance, rect, validateConfig } from '../src/architecture.ts'
 import { inspect, intersects, gap, sweep, snap, walkable } from '../src/checks.ts'
-import { catalog, create, initial, parse, validUrl } from '../src/project.ts'
+import { flipProject, reflectItem, catalog, create, initial, parse, validUrl } from '../src/project.ts'
 const home = build()
 test('unique shells and nominal spans in millimetres', () => {
   assert.equal(new Set(home.parts.map((p) => p.id)).size, home.parts.length)
@@ -74,7 +74,7 @@ test('doorway is traversable, perimeter and furniture are solid', () => {
 test('every catalog preset and sample layout fits by itself', () => {
   for (const [kind] of catalog) assert.deepEqual(inspect(create(kind), [], home).issues, [], kind)
   const items = initial().layouts[1].items
-  for (const f of items) assert.deepEqual(inspect(f, items, home).issues, [])
+  for (const f of items) assert.deepEqual(inspect(f, items, build(defaults, {}, true)).issues, [])
 })
 test('versioned JSON, malformed data and link protocols', () => {
   const p = initial()
@@ -94,4 +94,49 @@ test('measured door span survives a grid change and updates the arc and jamb', (
   assert.equal(s.x - jamb.x, 860)
   assert.throws(() => build(defaults, { 'west.3770': 1250 }))
   assert.throws(() => build(defaults, { unknown: 800 }))
+})
+test('horizontal reflection preserves every part and mirrors all hinges and obstacles after calibration', () => {
+  const config = { ...defaults, west: 2900, master: 3500 }
+  const right = build(config),
+    left = build(config, {}, true)
+  assert.equal(left.w, 12800)
+  for (const list of ['parts', 'solid', 'rooms'] as const) {
+    for (const [i, a] of right[list].entries()) {
+      const b = left[list][i]
+      assert.equal(a.id, b.id)
+      assert.ok(Math.abs(a.x + b.x - left.w) < 1e-7)
+      assert.deepEqual([a.y, a.d, a.w], [b.y, b.d, b.w])
+    }
+  }
+  for (const [i, d] of right.doors.entries()) {
+    const m = left.doors[i]
+    assert.equal(m.start, 180 - d.start)
+    assert.equal(m.end, 180 - d.end)
+    assert.equal(m.x + d.x, left.w)
+  }
+  const f = { ...create('chair'), x: 2310, y: 5150, a: 30 }
+  const leftItem = reflectItem(f, left.w)
+  assert.ok(inspect(leftItem, [], left).issues.includes('출입문 열림 간섭'))
+  assert.deepEqual(inspect(leftItem, [], left).issues, inspect(f, [], right).issues)
+  assert.equal(walkable({ x: left.w - 2370, y: 4780 }, left, []), true)
+})
+test('legacy layouts migrate once and mirrored and original orientations both round-trip', () => {
+  const p = initial()
+  assert.ok(p.mirrored)
+  const original = flipProject(p)
+  const legacy = JSON.parse(JSON.stringify(original))
+  delete legacy.mirrored
+  assert.deepEqual(parse(JSON.stringify(legacy)), p)
+  assert.deepEqual(parse(JSON.stringify(original)), original)
+  assert.deepEqual(flipProject(original), p)
+  assert.equal(p.layouts[1].items.find((i) => i.kind === 'bed')!.x, 1850)
+  assert.equal(p.layouts[1].items.find((i) => i.kind === 'bed')!.a, -90)
+  const left = build(defaults, {}, true)
+  const roomX = (id: string) => left.rooms.find((r) => r.id === id)!.x
+  assert.ok(
+    roomX('master') < roomX('living') &&
+      roomX('living') < roomX('east') &&
+      roomX('east') < roomX('west'),
+  )
+  assert.equal(roomX('entry'), 11610)
 })

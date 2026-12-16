@@ -73,7 +73,7 @@ export const doorNames: Record<string, string> = {
   'suite-w.3810': '안방',
   'ensuite-e.2840': '부부 욕실',
 }
-export function build(c: Config = defaults, widths: DoorWidths = {}) {
+export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = false) {
   if (
     !widths ||
     typeof widths !== 'object' ||
@@ -376,6 +376,20 @@ export function build(c: Config = defaults, widths: DoorWidths = {}) {
       )
     } else add('core', kind === 'shaft' ? 'wall' : 'cabinet', 0, 0, w, d, 0, h)
   }
-  return { parts, rooms, solid, doors, widths, config: c, w: l + c.master, d: b + 920 }
+  const w = l + c.master
+  if (mirrored) {
+    // Reflect physical coordinates once, before rendering, picking or testing clearance.
+    // Rectangles rotate around their local centre. Sweep angles are absolute rays.
+    for (const obj of [...parts, ...rooms, ...solid]) {
+      obj.x = w - obj.x
+      obj.a = obj.a === 0 ? 0 : -obj.a
+    }
+    for (const hinge of doors) {
+      hinge.x = w - hinge.x
+      hinge.start = 180 - hinge.start
+      hinge.end = 180 - hinge.end
+    }
+  }
+  return { parts, rooms, solid, doors, widths, mirrored, config: c, w, d: b + 920 }
 }
 export type House = ReturnType<typeof build>

@@ -149,10 +149,10 @@ camera=bpy.context.object
 scene.camera=camera
 camera.data.type='ORTHO'
 def setup(top):
-    point(camera,(0,0,24) if top else (6,-13,22))
+    point(camera,(0,0,24) if top else (-6 if data.get('mirrored') else 6,-13,22))
     if top: camera.rotation_euler=(0,0,0)
     camera.data.ortho_scale=W+1.35 if top else W+4.6
-    if top: camera.location.x -= .40
+    if top: camera.location.x += .40 if data.get('mirrored') else -.40
     scene.render.resolution_x=1600
     scene.render.resolution_y=1160 if top else 1260
     scene.render.filepath=str(OUT/('plan.png' if top else 'home.png'))

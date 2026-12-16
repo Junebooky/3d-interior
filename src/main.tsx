@@ -17,6 +17,7 @@ import {
   Eye,
   FileJson,
   Focus,
+  FlipHorizontal2,
   Footprints,
   Layers,
   Minus,
@@ -38,6 +39,8 @@ import {
 import { build, distance, type Point } from './architecture.ts'
 import { inspect, snap, inside } from './checks.ts'
 import {
+  flipProject,
+  reflectItem,
   catalog,
   initial,
   create,
@@ -133,7 +136,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const { layouts, active, config } = project,
     layout = layouts[active],
     { items, style: st } = layout
-  const house = useMemo(() => build(config, project.doorWidths), [config, project.doorWidths])
+  const house = useMemo(
+    () => build(config, project.doorWidths, project.mirrored),
+    [config, project.doorWidths, project.mirrored],
+  )
   const f = items.find((f) => f.id === selected)
   const panel = !!titles[tool]
   const issues = useMemo(
@@ -198,6 +204,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     if (!p) return
     b.current.push(project)
     setProject(p)
+    if (p.mirrored !== project.mirrored) mark([])
     if (tool === 'config' || !p.layouts[p.active].items.some((i) => i.id === selected)) choose()
   }
   function add(k: Kind, p?: Point) {
@@ -206,16 +213,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
       return
     }
     let next = create(k)
+    const original = referenceHome.rooms.find((r) => inside(next, r))
+    if (project.mirrored) next = reflectItem(next, referenceHome.w)
     if (p) next = snap({ ...next, ...p }, snapSize, house, stick)
     else {
       const old = items.filter((it) => it.kind === k).length
-      const original = referenceHome.rooms.find((r) => inside(next, r))
       const dest = house.rooms.find((r) => r.id === original?.id)
       if (dest && original) {
-        next.x += dest.x - original.x
+        next.x += dest.x - (project.mirrored ? referenceHome.w - original.x : original.x)
         next.y += dest.y - original.y
       }
-      next.x += old * 130
+      next.x += old * (project.mirrored ? -130 : 130)
       next.y += old * 130
     }
     commit(revise({ items: [...items, next] }))
@@ -648,6 +656,23 @@ function App({ start, problem }: { start: Project; problem: string }) {
             )}
             {tool === 'space' && (
               <>
+                <h3>평면 방향</h3>
+                <button
+                  className="wide"
+                  aria-pressed={project.mirrored}
+                  onClick={() => {
+                    commit(flipProject(project))
+                    mark([])
+                    toast(project.mirrored ? '안방을 오른쪽으로 옮겼어요.' : '안방을 왼쪽으로 옮겼어요.')
+                  }}
+                >
+                  <FlipHorizontal2 />
+                  좌우 뒤집기
+                </button>
+                <p>
+                  현재 안방은 {project.mirrored ? '왼쪽' : '오른쪽'}에 있어요. 뒤집으면 모든 시안의
+                  가구와 문 열림 방향도 함께 바뀌어요.
+                </p>
                 <h3>벽 높이</h3>
                 <div className="actions">
                   {[150, 1150, 0].map((n, i) => (

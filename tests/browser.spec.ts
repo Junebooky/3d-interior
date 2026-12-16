@@ -34,12 +34,12 @@ test('catalog drop, move, edit width, history, collision, calibrate, compare, ex
   await p
     .locator('.catalog button')
     .first()
-    .dragTo(stage, { targetPosition: { x: b.width * 0.555, y: b.height * 0.665 } })
+    .dragTo(stage, { targetPosition: { x: b.width * 0.445, y: b.height * 0.665 } })
   await expect(p.getByLabel('가로')).toHaveValue('2800')
   const original = Number(await p.getByLabel('중심 Y').inputValue())
-  await p.mouse.move(b.width * 0.555, b.y + b.height * 0.665)
+  await p.mouse.move(b.width * 0.445, b.y + b.height * 0.665)
   await p.mouse.down()
-  await p.mouse.move(b.width * 0.555, b.y + b.height * 0.665 + 29, { steps: 3 })
+  await p.mouse.move(b.width * 0.445, b.y + b.height * 0.665 + 29, { steps: 3 })
   await p.mouse.up()
   expect(Number(await p.getByLabel('중심 Y').inputValue())).toBeGreaterThan(original + 100)
   await enter(p, '가로', '2950')
@@ -47,7 +47,7 @@ test('catalog drop, move, edit width, history, collision, calibrate, compare, ex
   await expect(p.getByLabel('가로')).toHaveValue('2800')
   await button(p, '다시 실행').click()
   await expect(p.getByLabel('가로')).toHaveValue('2950')
-  await enter(p, '중심 X', '7250')
+  await enter(p, '중심 X', '5250')
   await enter(p, '중심 Y', '6320')
   await expect(p.locator('.gaps b').first()).toHaveText('315')
   await button(p, '복제').click()
@@ -89,7 +89,7 @@ test('two point measurement, style, doors and walk', async ({ page: p }) => {
   expect(Math.abs(mm - Math.round((200 * scale * 1000) / 1360))).toBeLessThanOrEqual(1)
   await button(p, '가구').click()
   await p.locator('.catalog button').nth(4).click()
-  await enter(p, '중심 X', '2170')
+  await enter(p, '중심 X', '10330')
   await enter(p, '중심 Y', '5150')
   await expect(p.locator('.result')).toContainText('출입문 열림 간섭')
   await button(p, '마감').click()
@@ -141,7 +141,7 @@ test('3D drag and a self-contained furniture model in a comparison', async ({ pa
   await frame(p)
   const m = p.locator('.viewport')
   const b = (await m.boundingBox())!
-  const x = b.x + b.width * 0.52,
+  const x = b.x + b.width * 0.48,
     y = b.y + b.height * 0.64
   const input = p.getByLabel('중심 X')
   const start = Number(await input.inputValue())
@@ -169,14 +169,43 @@ test('3D drag and a self-contained furniture model in a comparison', async ({ pa
       { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 1] },
     ],
   }
-  await p
-    .locator('input[accept=".glb,.gltf"]')
-    .setInputFiles({
-      name: 'model.gltf',
-      mimeType: 'model/gltf+json',
-      buffer: Buffer.from(JSON.stringify(gltf)),
-    })
+  await p.locator('input[accept=".glb,.gltf"]').setInputFiles({
+    name: 'model.gltf',
+    mimeType: 'model/gltf+json',
+    buffer: Buffer.from(JSON.stringify(gltf)),
+  })
   await expect(button(p, '기본 모델 복원')).toBeVisible()
   await button(p, '비교').click()
   await expect(p.locator('.pair img')).toHaveCount(2)
+})
+test('left master is default, toggle reflects furniture in every layout and persists after reload', async ({
+  page: p,
+}) => {
+  await p.goto('/')
+  await ready(p)
+  await button(p, '가구').click()
+  await p.locator('.catalog button').nth(2).click()
+  await expect(p.getByLabel('중심 X')).toHaveValue('1850')
+  await expect(p.locator('aside')).toContainText('안방')
+  await button(p, '2D 평면').click()
+  await button(p, '공간').click()
+  const toggle = button(p, '좌우 뒤집기')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await ready(p)
+  await p.reload()
+  await ready(p)
+  await button(p, '우리 집').click()
+  await p.locator('aside button').filter({ hasText: '퀸 침대' }).click()
+  await expect(p.getByLabel('중심 X')).toHaveValue('10650')
+  await expect(p.getByLabel('회전 °')).toHaveValue('90')
+  await button(p, '공간').click()
+  await toggle.click()
+  await button(p, '실행 취소').click()
+  await button(p, '공간').click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await button(p, '다시 실행').click()
+  await button(p, '공간').click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
 })

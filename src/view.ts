@@ -89,7 +89,7 @@ export class View {
     const r = h.rooms.find((r) => r.id === room)
     this.target = r ? { x: r.x, y: r.y } : { x: h.w / 2, y: h.d / 2 }
     this.scale = r ? Math.min(3.8, h.w / (Math.max(r.w, r.d) * 1.25)) : 1
-    this.az = 0.33
+    this.az = h.mirrored ? -0.33 : 0.33
     this.el = 1.08
     this.yaw = 0
     this.pitch = -0.12

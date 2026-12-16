@@ -88,15 +88,32 @@ export function create(kind: Kind): Item {
 export type Layout = { name: string; items: Item[]; style: Style }
 export type Project = {
   version: 1
+  mirrored: boolean
   config: Config
   doorWidths?: DoorWidths
   layouts: Layout[]
   active: number
 }
 export const blank = (name = '시안 A'): Layout => ({ name, items: [], style: style() })
-export function initial(): Project {
+export function reflectItem(item: Item, width: number): Item {
+  return { ...item, x: width - item.x, a: item.a === 0 ? 0 : -item.a }
+}
+export function flipProject(p: Project): Project {
+  const c = p.config
+  const width = c.west + c.east + c.living + c.master
   return {
+    ...p,
+    mirrored: !p.mirrored,
+    layouts: p.layouts.map((layout) => ({
+      ...layout,
+      items: layout.items.map((f) => reflectItem(f, width)),
+    })),
+  }
+}
+export function initial(): Project {
+  return flipProject({
     version: 1,
+    mirrored: false,
     config: { ...defaults },
     layouts: [
       blank(),
@@ -109,7 +126,7 @@ export function initial(): Project {
       },
     ],
     active: 0,
-  }
+  })
 }
 export function validUrl(value: string) {
   try {
@@ -159,12 +176,16 @@ export function parse(input: string): Project {
         color(f.color) &&
           num(f.price, 0, 1e13) &&
           [f.w, f.h, f.d].every((v) => num(v, 1, 20000)) &&
-          [f.x, f.y, f.a].every((v) => num(v, -30000, 30000)) &&
+          num(f.x, -30000, 50000) &&
+          [f.y, f.a].every((v) => num(v, -30000, 30000)) &&
           [f.side, f.back, f.front, f.top, f.open].every((v) => num(v, 0, 10000)),
       )
       check(!f.image || /^data:image\/(jpeg|png|webp);base64,/.test(f.image))
       check(!f.model || /^data:application\/octet-stream;base64,/.test(f.model))
     }
   }
+  // v1.0 backups stored all layouts in the original, right-bedroom orientation.
+  if (p.mirrored === undefined) return flipProject({ ...p, mirrored: false })
+  check(typeof p.mirrored === 'boolean')
   return p
 }
