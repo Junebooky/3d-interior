@@ -30,6 +30,17 @@
 
 두 촬영 지점은 같은 개방 공간에 있습니다. 건축, 가구, 마감, 조명 설정이 바뀌면 반사와 간접광까지 고려해 두 위치 모두 보수적으로 갱신 대상으로 표시합니다. 시안명이나 가격은 제외합니다. 수정한 시안에서도 기존 등록 사진은 유지되며, 거실·주방에 승인 사진이 없으면 기본 시안 A와 갱신 안내가 보입니다. 다른 방은 사진이 없을 때 임시 360° 캡처를 표시합니다. 시안을 되돌리면 다시 일치 여부를 계산합니다.
 
+## 정밀 실사 렌더 (JSON 우선)
+
+집 전체를 생성형 이미지로 대체하지 않습니다. 활성 시안의 건축 구조와 가구 ID, 크기, 배치, 회전, 색상, 설치 높이를 기존 편집기에서 그대로 가져옵니다. 렌더 전용 고밀도 곡면, 월드 공간 노멀, UV, 재질 그룹을 Blender로 전달합니다. 2D/3D 편집기 모델의 기본 설정은 유지됩니다.
+
+- 4K 참고 렌더: Cycles 128샘플, 디노이즈, 적응형 샘플링. 2K 빠른 검수: 32샘플.
+- 가죽 미세 굴곡, 패브릭 반사, 목재 질감을 보강합니다. 색상은 JSON 기반이지만 조명에 따라 화면 픽셀 색상은 달라집니다.
+- 선택 사항: 직접 검수한 고정밀 GLB를 `model/assets/furniture/<kind>.glb`에 로컬로 놓으면 해당 종류만 Blender에서 대체합니다(예: `homeSofa.glb`). 파일이 없으면 기존 모델을 사용합니다. 제작 방향과 닫힌 상태의 기준은 편집기 모델과 같아야 합니다. 모델은 로컬 3축 외곽 크기를 JSON 치수에 맞추고 중심·회전을 적용합니다. 원본 사용자 GLB는 기존 균일 스케일 정책을 유지합니다.
+- `artifacts/tour/asset-audit.json`에 시안 revision, 가구 누락 여부, 실제 로컬 축 기준 외곽 크기·중심·바닥 오프셋을 기록합니다. 기존 모델의 치수 오차와 편집기에서 사용하는 바닥 띄움(일반 15mm, 러그 2mm)은 그대로 보고하며, 실제 집이나 제품 외관과의 일치를 자동으로 보증하지 않습니다.
+- AI 참조 이미지 또는 PBR 이미지 제작 후 고품질 GLB에 적용할 수 있지만, AI 이미지를 정밀 3D 모델로 간주하지 않습니다. 개별 제품 참조와 최종 렌더를 비교 검수한 후 승인합니다.
+- 렌더 결과는 기존 사진을 자동 교체하지 않습니다. 이미지 관리에서 참고본을 검수하고 등록합니다.
+
 ## 로컬 촬영
 
 Node.js 22.18 이상, Blender 4.3 계열, Python 3과 Pillow, NumPy를 사용합니다. 아래는 프로젝트 루트 기준입니다. 기본 시안은 JSON 경로 자리에 하이픈을 넣습니다. 결과는 artifacts/tour에 생성되므로 다른 시안을 렌더링하기 전에 폴더를 별도로 보관하세요.
@@ -38,7 +49,7 @@ Node.js 22.18 이상, Blender 4.3 계열, Python 3과 Pillow, NumPy를 사용합
 npm ci
 python3 -m pip install numpy Pillow
 node model/tour.ts studio-1600.json 1600
-WIDTH=4096 SAMPLES=32 DENOISE=1 blender -b --factory-startup --python-exit-code 1 -P model/tour.py
+WIDTH=4096 SAMPLES=128 DENOISE=1 blender -b --factory-startup --python-exit-code 1 -P model/tour.py
 python3 model/projections.py
 ```
 
