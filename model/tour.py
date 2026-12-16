@@ -218,4 +218,11 @@ for shot in shots:
     if os.getenv('ROOM') and name!=os.getenv('ROOM'): continue
     cam.location=(shot['x']/1000,-shot['y']/1000,shot['height']/1000)
     s.render.filepath=str(out/(name+('.exr' if os.getenv('PASSES')=='1' else '.png')))
+    if os.getenv("OUTLOOK")=="1":
+        import sys
+        if not os.getenv("ROOM"): raise ValueError("Choose ROOM=living or ROOM=kitchen")
+        sys.path.insert(0,str(root))
+        from outlook import exterior
+        exterior(s,out,shot)
+        s.render.filepath=str(out/(name+"-window.png"))
     bpy.ops.render.render(write_still=True)

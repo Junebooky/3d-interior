@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 export default defineConfig({
+  resolve: { dedupe: ['three'] },
   plugins: [
     viteSingleFile(),
     {
       name: 'license-notices',
       transformIndexHtml(html) {
-        const notices = ['react', 'react-dom', 'scheduler', 'three', 'lucide-react', 'idb-keyval']
+        const notices = ['react', 'react-dom', 'scheduler', 'three', 'lucide-react', 'idb-keyval', '@photo-sphere-viewer/core']
           .map((pkg) => {
             const file = pkg === 'idb-keyval' ? 'LICENCE' : 'LICENSE'
             return pkg + '\n' + readFileSync('node_modules/' + pkg + '/' + file, 'utf8')

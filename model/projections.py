@@ -30,17 +30,22 @@ def render(rgb, yaw, pitch, width, height, vertical):
 for camera in json.loads((root/'camera.json').read_text())['cameras']:
     name=camera['id']
     path=root/(name+'.jpg')
-    if not path.exists():path=path.with_suffix('.png')
+    raw=path.with_suffix('.png')
+    if not path.exists() or (raw.exists() and raw.stat().st_mtime>path.stat().st_mtime): path=raw
+    composite=root/(name+'-window.png')
+    if composite.exists() and composite.stat().st_mtime>=path.stat().st_mtime:
+        path=composite
     rgb=np.asarray(Image.open(path).convert('RGB'))
+    Image.fromarray(rgb).save(root/(name+'-tour.jpg'),quality=91,optimize=True)
     size=rgb.shape[1]//4
     folder=root/name
     folder.mkdir(exist_ok=True)
-    render(rgb,camera['yaw'],camera['pitch'],size*3//2,size,65).save(folder/'preview.jpg',quality=95)
+    render(rgb,camera['yaw'],camera['pitch'],size*3//2,size,camera['fov']).save(folder/'preview.jpg',quality=95)
     for side,(yaw,pitch) in faces.items():
         render(rgb,yaw,pitch,size,size,90).save(folder/(side+'.png'))
     (folder/'prompt.md').write_text(f'''# {name} · 파노라마 실사 보정
 
-{path.name} 전체를 하나의 360°×180° 정거원통도법 이미지로 유지해 주세요. 비율은 2:1입니다.
+{name}-tour.jpg 전체를 하나의 360°×180° 정거원통도법 이미지로 유지해 주세요. 비율은 2:1입니다.
 평면도 위쪽이 이미지 중앙이며 양끝은 하나의 방향입니다. 카메라 높이는 {camera["height"]}mm입니다.
 원본 투영, 수평선, 창틀 개수, 문과 가구의 윤곽과 배치, 마감 색상, 조명 방향을 고정해 주세요.
 이 공간의 실제 사진은 재질과 광택 참고용으로만 사용하세요. 새 가구와 소품, 글자, 사람은 추가하지 마세요.

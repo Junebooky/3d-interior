@@ -28,7 +28,7 @@ export function shot(p: Project, id: Zone, height = 1600) {
     id,
     ...eye,
     height,
-    yaw: (living ? 169 : -16) * (p.mirrored ? 1 : -1),
+    yaw: (living ? 169 : 7) * (p.mirrored ? 1 : -1),
     pitch: -9,
     fov: 74,
     links: [living ? 'kitchen' : 'living'],

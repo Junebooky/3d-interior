@@ -1,3 +1,4 @@
+import { PhotoTour } from './PhotoTour.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -198,7 +199,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
     [isPanning, setIsPanning] = useState(false),
     [, bumpCover] = useState(0),
     [vrMode, setVrMode] = useState(false),
+    [photos, setPhotos] = useState(false),
     [residents, setResidents] = useState({ woman: false, man: false })
+  const pendingRoom = useRef('')
   const saveRevision = useRef(0)
   const savedProject = useRef<Project | null>(null)
   const [status, setStatus] = useState(problem ? '저장 중지' : '자동 저장'),
@@ -421,6 +424,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }, [])
   useLayoutEffect(() => {
     view.current?.sync(info)
+    if (mode === 'walk' && pendingRoom.current) {
+      view.current?.reset(pendingRoom.current)
+      pendingRoom.current = ''
+    }
   })
   useEffect(() => {
     const downMod = (e: KeyboardEvent) => {
@@ -450,7 +457,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }, [])
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (targetField(e.target)) return
+      if (photos || targetField(e.target)) return
       const k = e.key.toLowerCase(),
         cmd = e.ctrlKey || e.metaKey
       if (k === 'escape') {
@@ -714,6 +721,24 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }
   return (
     <main className={panel ? 'with-panel' : ''}>
+      {photos && (
+        <PhotoTour
+          project={project}
+          close={() => setPhotos(false)}
+          live={async (id, headset) => {
+            setPhotos(false)
+            if (!vrMode) toggleVrMode(true)
+            const v = view.current
+            if (!v) return
+            v.sync({ ...info, mode: 'walk', cut: 0, lid: true })
+            v.reset(id)
+            if (headset) {
+              const res = await v.enterVR()
+              if (!res.ok && res.reason) toast(res.reason)
+            }
+          }}
+        />
+      )}
       <header>
         <div className="brand">
           <svg viewBox="0 0 36 36" width="33" height="33" fill="none">
@@ -882,7 +907,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           >
             {residents.woman || residents.man ? '캐릭터 퇴장' : '캐릭터 입장'}
           </button>
-          <button type="button" className={vrMode ? 'on' : ''} onClick={() => toggleVrMode()}>
+          <button type="button" className={vrMode ? 'on' : ''} onClick={() => setPhotos(true)}>
             실사 VR
           </button>
         </div>
@@ -1340,8 +1365,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       <button
                         type="button"
                         onClick={() => {
-                          setMode('walk')
-                          view.current?.reset('bath')
+                          if (mode === 'walk') view.current?.reset('bath')
+                          else {
+                            pendingRoom.current = 'bath'
+                            setMode('walk')
+                          }
                         }}
                       >
                         공용 욕실 보기
@@ -1349,8 +1377,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       <button
                         type="button"
                         onClick={() => {
-                          setMode('walk')
-                          view.current?.reset('ensuite')
+                          if (mode === 'walk') view.current?.reset('ensuite')
+                          else {
+                            pendingRoom.current = 'ensuite'
+                            setMode('walk')
+                          }
                         }}
                       >
                         부부 욕실 보기
@@ -1586,7 +1617,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                           layouts: [
                             ...layouts,
                             i
-                              ? { ...layout, name: layout.name + ' 복사' }
+                              ? { ...layout, id: crypto.randomUUID(), name: layout.name + ' 복사' }
                               : blank('시안 ' + (layouts.length + 1)),
                           ],
                         })

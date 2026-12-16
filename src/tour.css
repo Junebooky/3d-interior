@@ -1,0 +1,320 @@
+dialog.photoTour {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100dvh;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  color: white;
+  background: #242729;
+  --glass: rgba(31, 34, 39, 0.74);
+  --edge: clamp(16px, 2.1vw, 36px);
+}
+.photoTour::backdrop {
+  background: #15181c;
+}
+.tourImage {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.tourImage:active {
+  cursor: grabbing;
+}
+.tourGlass {
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(130%);
+  border: 1px solid #ffffff35;
+  border-radius: 19px;
+  box-shadow: 0 5px 24px #2119041a;
+}
+.photoTour button {
+  color: white;
+  border-radius: 13px;
+  font-size: 13px;
+  padding: 11px;
+  line-height: 18px;
+}
+.photoTour button:hover,
+.photoTour [aria-pressed='true'] {
+  background-color: #ffffff24;
+}
+.photoTour button.tourGlass:hover {
+  background-color: #212733;
+}
+.tourHeading,
+.tourTools,
+.tourNav,
+.tourHide,
+.tourReview,
+.tourNotice {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  gap: 4px;
+}
+.tourHeading,
+.tourTools {
+  top: var(--edge);
+}
+.tourHeading {
+  left: var(--edge);
+  gap: 18px;
+  pointer-events: none;
+}
+.tourHeading button {
+  pointer-events: auto;
+  padding: 12px 16px;
+}
+.tourHeading div {
+  display: grid;
+  gap: 4px;
+  color: white;
+  text-shadow: 0 1px 7px #251c18a1;
+}
+.tourHeading strong {
+  font-size: 23px;
+  line-height: 1.12;
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+.tourHeading span {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  max-width: 32vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tourTools,
+.tourPlan,
+.tourSettings {
+  position: absolute;
+  right: var(--edge);
+  padding: 4px;
+}
+.photoTour .tourNav,
+.tourReview,
+.tourNotice {
+  left: 50%;
+  bottom: var(--edge);
+  transform: translateX(-50%);
+  padding: 6px;
+  flex-wrap: nowrap;
+  max-width: 98vw;
+  z-index: 2;
+}
+.photoTour .vr-rooms {
+  flex-wrap: nowrap;
+  padding-right: 6px;
+  border-right: 1px solid #ffffff33;
+}
+.photoTour .vr-rooms button {
+  gap: 10px;
+  background: transparent;
+  padding: 6px 13px 6px 6px;
+}
+.photoTour .vr-rooms button[aria-pressed='true'],
+.tourReview button:last-child {
+  background: #fafafa;
+  color: #161b21;
+}
+.photoTour .vr-rooms img {
+  width: 58px;
+  height: 39px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.tourPlan {
+  bottom: var(--edge);
+  width: clamp(154px, 15vw, 225px);
+  padding: 12px;
+}
+.tourPlan svg {
+  display: block;
+  width: 100%;
+}
+.tourHide {
+  left: var(--edge);
+  bottom: var(--edge);
+}
+.tourSettings {
+  top: calc(var(--edge) + 62px);
+  width: min(330px, 92vw);
+  max-height: calc(100dvh - 184px);
+  overflow: auto;
+  padding: 18px 20px;
+  display: grid;
+  gap: 12px;
+  z-index: 3;
+}
+.tourSettings div,
+.tourSettings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tourSettings strong {
+  font-size: 17px;
+}
+.tourSettings p {
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 0;
+}
+.tourSettings input[type='number'] {
+  border: 1px solid #ffffff40;
+  padding: 6px;
+  width: 86px;
+  background: #ffffff14;
+  border-radius: 7px;
+}
+.tourSettings small {
+  font-size: 12px;
+  color: #edeef1;
+}
+.tourSettings .tourUpload,
+.tourSettings > button {
+  padding: 10px;
+  font-size: 13px;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  border-radius: 11px;
+  background: #ffffff1f;
+}
+.tourSettings .tourUpload {
+  background: white;
+  color: #233044;
+}
+.tourUpload input {
+  width: 1px;
+  height: 1px;
+  position: absolute;
+  opacity: 0;
+}
+.tourUpload:focus-within {
+  outline: 2px solid #4386ff;
+}
+.tourUpload svg {
+  width: 17px;
+  height: 17px;
+}
+.tourNotice {
+  z-index: 4;
+  bottom: 110px;
+  padding-left: 16px;
+}
+.photoTour .tourSpot {
+  position: absolute;
+  visibility: hidden;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffffed;
+  background: #ffffff52;
+  box-shadow: 0 3px 22px #241e1840;
+  border-radius: 50%;
+  width: 56px;
+  height: 43px;
+  color: #fff;
+  backdrop-filter: blur(4px);
+}
+.photoTour .tourSpot:hover {
+  background: #ffffffaa;
+  color: #273449;
+}
+.photoTour .tourSpot svg {
+  width: 25px;
+  height: 25px;
+}
+.tourSpot span {
+  position: absolute;
+  top: calc(100% + 7px);
+  padding: 4px 10px;
+  border-radius: 20px;
+  color: white;
+  background: #22262caa;
+  font-size: 12px;
+}
+@media (max-width: 840px) {
+  .tourPlan {
+    bottom: 100px;
+    width: 137px;
+  }
+  .tourHide {
+    bottom: 100px;
+  }
+  .photoTour .tourNav {
+    bottom: 16px;
+  }
+  .photoTour .vr-rooms img {
+    width: 39px;
+    height: 34px;
+  }
+  .photoTour .vr-rooms button {
+    padding: 5px 9px 5px 5px;
+    gap: 6px;
+  }
+  .tourHeading {
+    align-items: flex-start;
+    gap: 12px;
+    flex-direction: column;
+  }
+  .tourHeading span {
+    max-width: 70vw;
+  }
+  .tourHeading div {
+    margin-left: 4px;
+  }
+  .tourTools {
+    gap: 0;
+  }
+  .photoTour .tourNav > button {
+    padding: 8px;
+  }
+}
+@media (max-height: 490px) {
+  .tourPlan {
+    display: none;
+  }
+  .tourHide {
+    bottom: 16px;
+  }
+  .tourSettings {
+    max-height: calc(100dvh - 96px);
+  }
+}
+.photoTour .tourFrame {
+  position: absolute;
+  inset: 0;
+}
+.photoTour .tourNav button:not([aria-pressed='true']) {
+  background: transparent;
+  color: white;
+}
+.photoTour .tourNav button:not([aria-pressed='true']):hover {
+  background: #ffffff24;
+}
+.photoTour .tourSettings p {
+  color: #eee;
+}
+.tourHeading div {
+  padding: 8px 13px;
+  border-radius: 13px;
+  background: #2a2b2d66;
+  backdrop-filter: blur(14px);
+}
+.tourHeading {
+  gap: 10px;
+}
+.tourHeading strong {
+  font-size: 18px;
+}
+.tourHeading span {
+  line-height: 14px;
+}

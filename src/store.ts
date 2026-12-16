@@ -32,6 +32,9 @@ const database: UseStore = async (mode, callback) => {
   })
   return callback(tx.objectStore('projects'))
 }
+// Keep image blobs in separate records so undo history and JSON exports stay small.
+export const readTour = <T>(key: string) => get<T>(key, database)
+export const saveTour = <T>(key: string, entry: T) => set(key, entry, database)
 function upgradeHome(p: Project): Project {
   if (p.planRevision === '56A-4') return p
   return {

@@ -598,6 +598,13 @@ test('lift-up sofa table, movable umbrella stand, washer door open angle, and Si
   await button(p, '가구').click()
   await p.locator('.home-catalog button').filter({ hasText: '우리집 옷장 2' }).click()
   await frame(p)
+  // The left bedroom wardrobe faces +X. Rotate away from its solid rear panel.
+  const viewport = (await stage.boundingBox())!
+  await p.mouse.move(viewport.x + viewport.width - 55, viewport.y + viewport.height - 125)
+  await p.mouse.down()
+  await p.mouse.move(viewport.x + viewport.width - 310, viewport.y + viewport.height - 125, {steps: 4})
+  await p.mouse.up()
+  await frame(p)
   const beforeWardrobe = await stage.screenshot()
   await button(p, '옷장 문 열기').click()
   await expect(button(p, '옷장 문 닫기')).toBeVisible()
@@ -682,6 +689,7 @@ test('photoreal wallpaper & bathroom interior editor and live VR 360 mode work e
   // 3) Enter 실사 VR mode, teleport to rooms, export 360° VR panorama, and exit cleanly
   await button(p, '실사 VR').click()
   await expect(p.locator('.vr-bar')).toBeVisible()
+  await expect(p.locator('.tourHeading')).toContainText('갱신 필요')
   await p.locator('.vr-rooms button').filter({ hasText: '거실' }).click()
   await frame(p)
   const [dl] = await Promise.all([
