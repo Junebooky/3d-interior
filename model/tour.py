@@ -250,11 +250,41 @@ for i,f in enumerate(items):
 
 # Audit every rendered furniture item before lighting or camera rendering.
 bpy.context.view_layer.update()
-seen={o.get('studio_item_id') for o in s.objects if o.type=='MESH' and o.get('studio_item_id')}
+from collections import defaultdict
+by_id=defaultdict(list)
+for obj in s.objects:
+    if obj.type=='MESH' and obj.get('studio_item_id'):
+        by_id[obj['studio_item_id']].append(obj)
+seen=set(by_id)
 expected={f['id'] for f in items}
-if seen!=expected:
-    raise ValueError('Furniture identity mismatch: '+str(sorted(expected-seen)))
-(out/'asset-audit.json').write_text(json.dumps({'revision':load('camera')['revision'],'expected':len(expected),'rendered':len(seen),'assets':audit},ensure_ascii=False,indent=2))
+if len(expected)!=len(items) or seen!=expected:
+    raise ValueError('Furniture identity mismatch: missing='+str(sorted(expected-seen))+' extra='+str(sorted(seen-expected)))
+# Report actual mesh envelopes in each item's local axes, not rotated world AABBs.
+# The existing procedural assets and user imports can be smaller than their design
+# envelope; report deviations rather than silently stretching or moving them.
+reports=[]
+for f in items:
+    base=Vector((f['x']/1000,-f['y']/1000,.002 if f['kind']=='rug' else .015+f.get('z',0)/1000))
+    a=math.radians(f['a'])
+    co,si=math.cos(a),math.sin(a)
+    points=[]
+    for obj in by_id[f['id']]:
+        for vertex in obj.data.vertices:
+            p=obj.matrix_world@vertex.co-base
+            points.append((co*p.x-si*p.y,si*p.x+co*p.y,p.z))
+    if not points: raise ValueError('Empty mesh: '+f['id'])
+    bounds=list(zip(*points))
+    lo=[min(v)*1000 for v in bounds]
+    hi=[max(v)*1000 for v in bounds]
+    target=[f[k] for k in ('w','d','h')]
+    actual=[round(hi[i]-lo[i],3) for i in range(3)]
+    reports.append({'id':f['id'],'kind':f['kind'],'json_position_mm':[f['x'],f['y'],f.get('z',0)],
+                    'rotation_deg':f['a'],'render_base_mm':[round(v*1000,3) for v in base],
+                    'target_mm':target,'mesh_mm':actual,
+                    'size_error_mm':[round(actual[i]-target[i],3) for i in range(3)],
+                    'mesh_center_offset_mm':[round((lo[0]+hi[0])/2,3),round((lo[1]+hi[1])/2,3)],
+                    'mesh_bottom_offset_mm':round(lo[2],3)})
+(out/'asset-audit.json').write_text(json.dumps({'revision':load('camera')['revision'],'expected':len(expected),'rendered':len(seen),'assets':audit,'items':reports},ensure_ascii=False,indent=2))
 def light(kind,pos,aim,power,size,col):
     data=bpy.data.lights.new(kind,kind)
     data.energy=power
