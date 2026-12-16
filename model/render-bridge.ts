@@ -50,17 +50,36 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body))
 }
 
-async function pngToJpegBase64(pngPath: string, jpgPath: string): Promise<string> {
+async function pngToJpegBase64(pngPath: string, jpgPath: string, q = 93): Promise<string> {
   if (process.platform === 'darwin' && existsSync('/usr/bin/sips')) {
-    await execFileAsync('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', pngPath, '--out', jpgPath])
+    await execFileAsync('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(q), pngPath, '--out', jpgPath])
     return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
   }
   await execFileAsync('python3', [
     '-c',
-    `from PIL import Image; Image.open(${JSON.stringify(pngPath)}).convert('RGB').save(${JSON.stringify(jpgPath)}, quality=90)`,
+    `from PIL import Image; Image.open(${JSON.stringify(pngPath)}).convert('RGB').save(${JSON.stringify(jpgPath)}, quality=${q})`,
   ])
   return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
 }
+function runBlender(blenderPath: string, envVars: Record<string, string>) {
+  return new Promise<void>((resolveRender, rejectRender) => {
+    const child = spawn(
+      blenderPath,
+      ['-b', '--factory-startup', '--python-exit-code', '1', '-P', 'model/tour.py'],
+      { env: { ...process.env, ...envVars } },
+    )
+    let stderr = ''
+    child.stderr?.on('data', (d) => {
+      stderr += String(d)
+    })
+    child.on('error', rejectRender)
+    child.on('exit', (code) => {
+      if (code === 0) resolveRender()
+      else rejectRender(new Error(`Blender 렌더 실패 (${code}): ${stderr.slice(-240)}`))
+    })
+  })
+}
+const WINDOW_ROOMS = new Set<Zone>(['living', 'kitchen', 'master', 'west', 'east'])
 
 export function tourRenderBridge(): Plugin {
   let busy = false
@@ -96,7 +115,7 @@ export function tourRenderBridge(): Plugin {
           const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
           const quality = payload.quality === '4k' ? '4k' : '2k'
           const width = quality === '4k' ? 4096 : 2048
-          const samples = quality === '4k' ? 28 : 10
+          const samples = quality === '4k' ? 32 : 16
 
           const tourDir = resolve('artifacts/tour')
           mkdirSync(tourDir, { recursive: true })
@@ -104,8 +123,8 @@ export function tourRenderBridge(): Plugin {
           writeFileSync(reqPath, JSON.stringify(project))
 
           for (const z of targetZones) {
-            for (const ext of ['.png', '.jpg']) {
-              const p = resolve(tourDir, `${z}${ext}`)
+            for (const suffix of ['.png', '.jpg', '-window.png', '-tour.jpg']) {
+              const p = resolve(tourDir, `${z}${suffix}`)
               if (existsSync(p)) rmSync(p, { force: true })
             }
           }
@@ -120,29 +139,11 @@ export function tourRenderBridge(): Plugin {
           }, 500)
 
           try {
-            await new Promise<void>((resolveRender, rejectRender) => {
-              const child = spawn(
-                blenderPath,
-                ['-b', '--factory-startup', '--python-exit-code', '1', '-P', 'model/tour.py'],
-                {
-                  env: {
-                    ...process.env,
-                    WIDTH: String(width),
-                    SAMPLES: String(samples),
-                    DENOISE: '1',
-                    ROOMS: targetZones.join(','),
-                  },
-                },
-              )
-              let stderr = ''
-              child.stderr?.on('data', (d) => {
-                stderr += String(d)
-              })
-              child.on('error', rejectRender)
-              child.on('exit', (code) => {
-                if (code === 0) resolveRender()
-                else rejectRender(new Error(`Blender 렌더 실패 (${code}): ${stderr.slice(-240)}`))
-              })
+            await runBlender(blenderPath, {
+              WIDTH: String(width),
+              SAMPLES: String(samples),
+              DENOISE: '1',
+              ROOMS: targetZones.join(','),
             })
           } finally {
             clearInterval(poll)
@@ -153,7 +154,18 @@ export function tourRenderBridge(): Plugin {
             const pngPath = resolve(tourDir, `${z}.png`)
             const jpgPath = resolve(tourDir, `${z}.jpg`)
             if (!existsSync(pngPath)) continue
-            const dataUrl = await pngToJpegBase64(pngPath, jpgPath)
+            let dataUrl = await pngToJpegBase64(pngPath, jpgPath, 93)
+            if (WINDOW_ROOMS.has(z)) {
+              progress = { done: results.length, total: targetZones.length, currentZone: z }
+              await runBlender(blenderPath, {
+                WIDTH: String(width),
+                ROOM: z,
+                OUTLOOK: '1',
+              })
+              const winPng = resolve(tourDir, `${z}-window.png`)
+              const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
+              if (existsSync(winPng)) dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
+            }
             results.push({ id: z, width, dataUrl })
           }
           sendJson(res, 200, { ok: true, results })

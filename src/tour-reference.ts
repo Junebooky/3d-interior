@@ -54,7 +54,7 @@ export async function reference(project: Project, zone: Zone, height: number) {
   }
 }
 
-export async function capture360(project: Project, zone: Zone, height: number, width = 1536) {
+export async function capture360(project: Project, zone: Zone, height: number, width?: number) {
   const camera = shot(project, zone, height)
   const layout = project.layouts[project.active]
   const house = build(project.config, project.doorWidths, project.mirrored, layout.builtIns)
@@ -81,8 +81,11 @@ export async function capture360(project: Project, zone: Zone, height: number, w
     })
     view.eye = { x: camera.x, y: camera.y }
     await Promise.all([...view.models.values()].map((m) => m.ready))
-    const dataUrl = view.panorama360(camera.height, width)
-    return { camera, dataUrl, blob: dataUrlToBlob(dataUrl), width }
+    const gl = view.renderer.getContext()
+    const isSoft = /swiftshader|llvmpipe/i.test(String(gl.getParameter(gl.RENDERER) ?? ''))
+    const actualWidth = width ?? (isSoft ? 1536 : 3072)
+    const dataUrl = view.panorama360(camera.height, actualWidth)
+    return { camera, dataUrl, blob: dataUrlToBlob(dataUrl), width: actualWidth }
   } finally {
     view?.destroy()
     view?.renderer.forceContextLoss()

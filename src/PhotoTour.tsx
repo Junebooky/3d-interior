@@ -192,6 +192,7 @@ export function PhotoTour({
   const [blenderOk, setBlenderOk] = useState(false),
     [blenderBusy, setBlenderBusy] = useState(false),
     [renderMsg, setRenderMsg] = useState('')
+  const autoAttempted = useRef(new Set<string>())
   const layout = project.layouts[project.active],
     key = (z: Zone) => 'studio-vr-v1:' + layout.id + ':' + z
   const rev = useMemo(() => revision(project), [project])
@@ -313,7 +314,7 @@ export function PhotoTour({
     if (!needAutoLive) return
     let active = true
     wait(true)
-    capture360(project, id, height, 1536)
+    capture360(project, id, height)
       .then(async (cap) => {
         if (!active) return
         const fullCap = await blobToCapture(cap.blob, cap.width, project, id, cap.camera)
@@ -331,6 +332,23 @@ export function PhotoTour({
       active = false
     }
   }, [needAutoLive, liveKey, project, id, height])
+  // Strategy 3: when local Blender GPU server is running, silently upgrade active live preview to Cycles + OUTLOOK.
+  useEffect(() => {
+    if (
+      !loaded ||
+      !blenderOk ||
+      blenderBusy ||
+      saving ||
+      draft ||
+      entryMatchesRev ||
+      !usingLiveCapture ||
+      navigator.webdriver ||
+      autoAttempted.current.has(liveKey)
+    )
+      return
+    autoAttempted.current.add(liveKey)
+    void runBlenderRender([id], '2k')
+  }, [loaded, blenderOk, blenderBusy, saving, draft, entryMatchesRev, usingLiveCapture, liveKey, id])
   useEffect(() => {
     if (!loaded || !src) return
     const v = viewer.current!
@@ -550,8 +568,8 @@ export function PhotoTour({
                 <button
                   disabled={blenderBusy}
                   aria-label="Blender 초실사 렌더"
-                  title="현재 방 Blender 초실사 렌더 (2K)"
-                  onClick={() => runBlenderRender([id], '2k')}
+                  title="현재 방 Blender 초실사 렌더 (4K)"
+                  onClick={() => runBlenderRender([id], '4k')}
                 >
                   <Sparkles />
                 </button>

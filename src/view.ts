@@ -444,10 +444,15 @@ export class View {
       return { ok: false, reason: (e as Error).message || 'VR 세션을 시작할 수 없어요.' }
     }
   }
-  panorama360(eyeHeight = 1550, width = 1536): string {
+  panorama360(eyeHeight = 1550, width?: number): string {
     if (!this.state) return ''
-    const cubeRT = new T.WebGLCubeRenderTarget(512, {
-      type: T.UnsignedByteType,
+    const gl = this.renderer.getContext()
+    const isSoft = /swiftshader|llvmpipe/i.test(String(gl.getParameter(gl.RENDERER) ?? ''))
+    const cubeSize = isSoft ? 512 : 1024
+    const w = width ?? (isSoft ? 1536 : 3072)
+    const h = Math.round(w / 2)
+    const cubeRT = new T.WebGLCubeRenderTarget(cubeSize, {
+      type: isSoft ? T.UnsignedByteType : T.HalfFloatType,
       generateMipmaps: false,
       minFilter: T.LinearFilter,
       magFilter: T.LinearFilter,
@@ -458,23 +463,36 @@ export class View {
     const prevClip = this.renderer.clippingPlanes
     this.renderer.clippingPlanes = []
     cubeCam.update(this.renderer, this.scene)
-    const w = width
-    const h = Math.round(width / 2)
     const outRT = new T.WebGLRenderTarget(w, h)
     const quadScene = new T.Scene()
     const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     const mat = new T.ShaderMaterial({
-      uniforms: { tCube: { value: cubeRT.texture } },
+      uniforms: {
+        tCube: { value: cubeRT.texture },
+        exposure: { value: this.renderer.toneMappingExposure },
+      },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: `
         uniform samplerCube tCube;
+        uniform float exposure;
         varying vec2 vUv;
         const float PI = 3.14159265359;
+        vec3 aces(vec3 x) {
+          x *= 0.6;
+          return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        }
+        vec3 toSrgb(vec3 c) {
+          vec3 lo = c * 12.92;
+          vec3 hi = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+          return mix(hi, lo, lessThanEqual(c, vec3(0.0031308)));
+        }
         void main() {
           float lon = (vUv.x - 0.5) * 2.0 * PI;
           float lat = (vUv.y - 0.5) * PI;
           vec3 dir = vec3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon));
-          gl_FragColor = textureCube(tCube, dir);
+          vec4 sampleCol = textureCube(tCube, dir);
+          vec3 col = toSrgb(aces(sampleCol.rgb * exposure));
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
     })
@@ -501,7 +519,7 @@ export class View {
     mat.dispose()
     cubeRT.dispose()
     outRT.dispose()
-    return canvas.toDataURL('image/jpeg', 0.92)
+    return canvas.toDataURL('image/jpeg', 0.95)
   }
   step(x: number, y: number) {
     const h = this.state.house

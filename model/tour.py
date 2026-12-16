@@ -10,8 +10,26 @@ style = house['style']
 palette = json.loads((root/'palette.json').read_text())
 palette.update({k:style[k] for k in ('wall','oak','ceiling')})
 bpy.ops.wm.read_factory_settings(use_empty=True)
+def enable_gpu(scene):
+    if os.getenv('CPU_ONLY')=='1': return
+    try:
+        prefs=bpy.context.preferences.addons['cycles'].preferences
+        for backend in ('METAL','OPTIX','CUDA','HIP'):
+            try:
+                prefs.compute_device_type=backend
+                prefs.get_devices()
+                gpus=[d for d in prefs.devices if d.type==backend]
+                if gpus:
+                    for d in prefs.devices: d.use=(d.type==backend)
+                    scene.cycles.device='GPU'
+                    return
+            except Exception:
+                continue
+    except Exception:
+        pass
 s = bpy.context.scene
 s.render.engine='CYCLES'
+enable_gpu(s)
 s.cycles.samples=int(os.getenv('SAMPLES','24'))
 s.cycles.max_bounces=7
 s.cycles.diffuse_bounces=4
@@ -229,7 +247,7 @@ for shot in shots:
     s.render.filepath=str(out/(name+('.exr' if os.getenv('PASSES')=='1' else '.png')))
     if os.getenv("OUTLOOK")=="1":
         import sys
-        if not os.getenv("ROOM"): raise ValueError("Choose ROOM=living or ROOM=kitchen")
+        if not (os.getenv("ROOM") or rooms_filter): raise ValueError("Choose ROOM=living or ROOM=kitchen")
         sys.path.insert(0,str(root))
         from outlook import exterior
         exterior(s,out,shot)
