@@ -41,6 +41,21 @@
 - AI 참조 이미지 또는 PBR 이미지 제작 후 고품질 GLB에 적용할 수 있지만, AI 이미지를 정밀 3D 모델로 간주하지 않습니다. 개별 제품 참조와 최종 렌더를 비교 검수한 후 승인합니다.
 - 렌더 결과는 기존 사진을 자동 교체하지 않습니다. 이미지 관리에서 참고본을 검수하고 등록합니다.
 
+## 고정밀 실사 에셋과 최종 렌더
+
+- 거실 소파의 기존 3분할 디자인은 유지하고 렌더 전용 쿠션에 3D 봉제선과 얕은 굴곡을 추가합니다. 웹 편집기에서는 이전 형상을 유지합니다.
+- 가구 부품의 로컬 미터 단위 좌표를 전달하여 회전한 가구에서도 질감 방향을 유지할 수 있게 합니다. TV 화면, 도장 표면, 유리 선반 등 부품별 재질을 분리합니다.
+- `model/material_maps.py`는 가죽·패브릭·오크 각각의 512×512 알베도(명암), 거칠기, 높이 PNG를 로컬에서 생성합니다. 이 파일들은 사진이나 실제 제품 스캔이 아닌 절차적 재질입니다. `artifacts/tour/material-maps/v1`에 저장되며, 검수한 사용자 이미지 맵(`model/assets/materials/<material>/albedo.png`, `roughness.png`, `height.png`, 선택적 UV 기반 `normal.png`)이 있으면 우선 사용합니다. 알베도는 JSON 색상에 명암을 곱하며 색상 자체를 교체하지 않습니다.
+- **이미지 관리 → 현재 방 Blender 최종 렌더(8K)**: 8192×4096, 256샘플, 한 공간씩 촬영합니다. 실제 장비에 따라 처리 시간과 메모리 사용량이 늘어날 수 있습니다.
+- 네이티브 Blender 장면을 저장하여 직접 조명·재질·모델을 검수할 수도 있습니다. 다음 명령은 사용자 JSON이 로컬 프로젝트 폴더에 있을 때 실행합니다.
+
+```sh
+node model/tour.ts HomeStudio.json 1600
+SCENE_ONLY=1 blender -b --factory-startup --python-exit-code 1 -P model/tour.py
+```
+
+결과: `artifacts/tour/studio-photoreal.blend` (이미지 맵 패킹), `artifacts/tour/asset-audit.json`. JSON 파일과 개인 가구 자료는 공개 GitHub에 커밋하지 않습니다. Blender가 설치된 PC에서 실행해야 하며, 렌더링 검수 전에는 실사 품질 또는 치수 일치가 검증되었다고 간주하지 않습니다.
+
 ## 로컬 촬영
 
 Node.js 22.18 이상, Blender 4.3 계열, Python 3과 Pillow, NumPy를 사용합니다. 아래는 프로젝트 루트 기준입니다. 기본 시안은 JSON 경로 자리에 하이픈을 넣습니다. 결과는 artifacts/tour에 생성되므로 다른 시안을 렌더링하기 전에 폴더를 별도로 보관하세요.
