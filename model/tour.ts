@@ -35,28 +35,46 @@ save(
       writeFileSync(target + '/custom-' + i + '.glb', Buffer.from(model.split(',')[1], 'base64'))
       return { ...f, custom: 'custom-' + i + '.glb' }
     }
-    const root = furniture(f)
+    const root = furniture(f, { renderDetail: true })
     root.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)
     root.rotation.y = (-f.a * Math.PI) / 180
     root.updateMatrixWorld(true)
     root.traverseVisible((o) => {
       if (!(o instanceof T.Mesh)) return
-      const pos = o.geometry.attributes.position,
-        verts = []
-      const m = Array.isArray(o.material) ? o.material[0] : o.material
+      const pos = o.geometry.attributes.position
+      const normal = o.geometry.attributes.normal
+      const texcoord = o.geometry.attributes.uv
+      const verts: number[][] = []
+      const normals: number[][] = []
+      const uv: number[][] = []
+      const normalMatrix = new T.Matrix3().getNormalMatrix(o.matrixWorld)
       for (let j = 0; j < pos.count; j++) {
         const v = new T.Vector3().fromBufferAttribute(pos, j).applyMatrix4(o.matrixWorld)
         verts.push([v.x, -v.z, v.y].map((n) => +n.toFixed(6)))
+        if (normal) {
+          const n = new T.Vector3().fromBufferAttribute(normal, j).applyNormalMatrix(normalMatrix)
+          normals.push([n.x, -n.z, n.y].map((x) => +x.toFixed(7)))
+        }
+        if (texcoord) uv.push([texcoord.getX(j), texcoord.getY(j)])
       }
-      meshes.push({
-        item: i,
-        verts,
-        index: o.geometry.index ? Array.from(o.geometry.index.array) : null,
-        color: '#' + m.color.getHexString(),
-        rough: m.roughness,
-        metal: m.metalness,
-        opacity: m.opacity,
-      })
+      const indices = o.geometry.index ? Array.from(o.geometry.index.array) : Array.from({ length: pos.count }, (_, j) => j)
+      const materials = Array.isArray(o.material) ? o.material : [o.material]
+      const groups = Array.isArray(o.material) ? o.geometry.groups : [{ start: 0, count: indices.length, materialIndex: 0 }]
+      for (const g of groups) {
+        const m = materials[g.materialIndex ?? 0]
+        if (!(m instanceof T.MeshStandardMaterial)) continue
+        meshes.push({
+          item: i,
+          verts,
+          normals: normal ? normals : undefined,
+          uv: texcoord ? uv : undefined,
+          index: indices.slice(g.start, g.start + g.count),
+          color: '#' + m.color.getHexString(),
+          rough: m.roughness,
+          metal: m.metalness,
+          opacity: m.opacity,
+        })
+      }
     })
     return f
   }),
