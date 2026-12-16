@@ -47,6 +47,10 @@ save(
       const verts: number[][] = []
       const normals: number[][] = []
       const uv: number[][] = []
+      // Retain a physical, local coordinate frame for texture grain. The
+      // Blender geometry remains in world coordinates for exact placement.
+      const materialCoords: number[][] = []
+      const localScale = new T.Vector3().setFromMatrixScale(o.matrixWorld)
       const normalMatrix = new T.Matrix3().getNormalMatrix(o.matrixWorld)
       for (let j = 0; j < pos.count; j++) {
         const v = new T.Vector3().fromBufferAttribute(pos, j).applyMatrix4(o.matrixWorld)
@@ -55,6 +59,7 @@ save(
           const n = new T.Vector3().fromBufferAttribute(normal, j).applyNormalMatrix(normalMatrix)
           normals.push([n.x, -n.z, n.y].map((x) => +x.toFixed(7)))
         }
+        materialCoords.push([pos.getX(j) * localScale.x, -pos.getZ(j) * localScale.z, pos.getY(j) * localScale.y].map((n) => +n.toFixed(6)))
         if (texcoord) uv.push([texcoord.getX(j), texcoord.getY(j)])
       }
       const indices = o.geometry.index ? Array.from(o.geometry.index.array) : Array.from({ length: pos.count }, (_, j) => j)
@@ -68,6 +73,8 @@ save(
           verts,
           normals: normal ? normals : undefined,
           uv: texcoord ? uv : undefined,
+          materialCoords,
+          surface: typeof o.userData.studioMaterial === 'string' ? o.userData.studioMaterial : undefined,
           index: indices.slice(g.start, g.start + g.count),
           color: '#' + m.color.getHexString(),
           rough: m.roughness,
