@@ -14,6 +14,7 @@ function findBlender(): string | null {
     process.env.BLENDER_PATH,
     '/Applications/Blender.app/Contents/MacOS/Blender',
     '/usr/local/bin/blender',
+    '/usr/bin/blender',
     '/opt/homebrew/bin/blender',
   ].filter(Boolean) as string[]
   for (const c of candidates) if (existsSync(c)) return c
@@ -111,11 +112,11 @@ export function tourRenderBridge(): Plugin {
           const requestedZones = Array.isArray(payload.zones)
             ? payload.zones.filter((z): z is Zone => typeof z === 'string' && validSet.has(z))
             : [...allZones]
-          const targetZones = requestedZones.length ? requestedZones : [...allZones]
+          const targetZones = requestedZones.length ? [...new Set(requestedZones)] : [...allZones]
           const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
           const quality = payload.quality === '2k' ? '2k' : '4k'
           const width = quality === '4k' ? 4096 : 2048
-          const samples = quality === '4k' ? 24 : 16
+          const samples = quality === '4k' ? 128 : 32
 
           const tourDir = resolve('artifacts/tour')
           mkdirSync(tourDir, { recursive: true })
@@ -168,7 +169,9 @@ export function tourRenderBridge(): Plugin {
             }
             results.push({ id: z, width, dataUrl })
           }
-          sendJson(res, 200, { ok: true, results })
+          if (results.length !== targetZones.length) throw new Error('일부 공간의 렌더 결과가 누락됐어요.')
+          const audit = JSON.parse(readFileSync(resolve(tourDir, 'asset-audit.json'), 'utf8'))
+          sendJson(res, 200, { ok: true, results, audit })
         } catch (err) {
           sendJson(res, 500, { ok: false, error: (err as Error).message || '렌더링 중 오류가 발생했어요.' })
         } finally {
