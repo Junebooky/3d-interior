@@ -529,17 +529,59 @@ input[type='range'] {
 .columns > div > .field {
   margin: 3px 0;
 }
+.catalogFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.catalogCollection {
+  margin-top: 20px;
+}
+.catalogCollection + .catalogCollection {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
 .catalogTitle {
-  margin: 18px 0 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 14px;
 }
-.home-catalog {
-  margin-bottom: 18px;
+.catalogTitle small {
+  font-weight: 400;
+  color: #687588;
 }
-.catalog {
-  margin-top: 15px;
+.catalogGroup {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
-.catalogTitle + .catalog {
-  margin-top: 0;
+.catalogGroup + .catalogGroup {
+  margin-top: 7px;
+}
+.catalogGroupTitle {
+  margin: 0 0 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #687588;
+}
+.catalogGroupGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.catalogGroupGrid > button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.catalogEmpty {
+  text-align: center;
+  padding: 24px 0;
+}
+.catalogEmpty button {
+  background: var(--soft);
+  padding: 9px 14px;
+  border-radius: 9px;
 }
 .catalog button,
 .home-catalog button,
