@@ -7,6 +7,12 @@ out = root.parent/'artifacts/tour'
 load = lambda name: json.loads((out/(name+'.json')).read_text())
 house, shots, items = load('shell'), load('camera')['cameras'], load('furniture')
 style = house['style']
+# The generated image maps are reusable and local to ignored artifacts.
+# A reviewed texture under model/assets/materials always takes precedence.
+import sys
+sys.path.insert(0,str(root))
+from material_maps import ensure_material_maps
+generated_maps=ensure_material_maps(out/'material-maps')
 palette = json.loads((root/'palette.json').read_text())
 palette.update({k:style[k] for k in ('wall','oak','ceiling')})
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -134,14 +140,16 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0,local_coords=False,has_u
     # Optional reviewed image maps, physically scaled in meters. They never
     # replace geometry or the JSON base tint. No network access is required.
     folder=root/'assets'/'materials'/kind
+    generated=generated_maps/('oak' if kind in ('walnut','trim') else kind)
     tile_m={'oak':.6,'walnut':.6,'trim':.4,'wall':.5,'tile':.6,'stone':.6,'leather':.16,'cloth':.12}.get(kind,.5)
-    if kind and folder.is_dir():
+    if kind and (folder.is_dir() or generated.is_dir()):
         repeat=n.new('ShaderNodeVectorMath')
         repeat.operation='SCALE'
         repeat.inputs[3].default_value=1/tile_m
         link(coords,repeat.inputs[0])
         def texture(name,noncolor=True,uv=False):
             path=folder/(name+'.png')
+            if not path.is_file(): path=generated/(name+'.png')
             if not path.is_file(): return None
             image=bpy.data.images.load(str(path),check_existing=True)
             image.colorspace_settings.name='Non-Color' if noncolor else 'sRGB'
@@ -430,6 +438,15 @@ if os.getenv('PASSES')=='1':
     layer.use_pass_cryptomatte_material=True
     s.render.image_settings.file_format='OPEN_EXR_MULTILAYER'
     s.render.image_settings.color_depth='32'
+# A native Blender scene can be reviewed and reused without rendering.
+# Packing image maps makes the .blend self-contained.
+if os.getenv('SAVE_BLEND')=='1' or os.getenv('SCENE_ONLY')=='1':
+    first=next((x for x in shots if x['id']==os.getenv('ROOM','living')),shots[0])
+    cam.location=(first['x']/1000,-first['y']/1000,first['height']/1000)
+    bpy.ops.file.pack_all()
+    bpy.ops.wm.save_as_mainfile(filepath=str(out/'studio-photoreal.blend'))
+if os.getenv('SCENE_ONLY')=='1':
+    raise SystemExit(0)
 rooms_env=os.getenv('ROOMS','')
 rooms_filter={z.strip() for z in rooms_env.split(',') if z.strip()}
 for shot in shots:
