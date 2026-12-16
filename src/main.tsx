@@ -25,6 +25,7 @@ import {
   Palette,
   Plus,
   Redo2,
+  RotateCw,
   Ruler,
   Settings2,
   Sun,
@@ -36,28 +37,41 @@ import {
   TriangleAlert,
   Scan,
 } from 'lucide-react'
-import { build, distance, type Point } from './architecture.ts'
-import { inspect, snap, inside } from './checks.ts'
+import { build, distance, doorNames, type BuiltIn, type BuiltInEdit, type Point } from './architecture.ts'
+import { inspect, snap, inside, supportHeight } from './checks.ts'
 import {
   flipProject,
   reflectItem,
   catalog,
   initial,
   create,
+  defaultBath,
+  hasInteractiveModel,
+  hasLampLight,
+  hasLiftTop,
+  hasSpeakerAudio,
+  hasWardrobeDoors,
+  itemZ,
   uid,
   parse,
   style,
   presets,
   blank,
+  type BathPartition,
+  type BathStyle,
+  type HardwareFinish,
   type Kind,
   type Project,
   type Item,
   type Layout,
   type Style,
+  type TilePattern,
+  type TileSize,
+  type WallpaperPattern,
 } from './project.ts'
 import { View, type ViewState } from './view.ts'
 import type { Mode } from './geometry.ts'
-import { Architecture, Library, Detail, Swatch, TextField } from './panels.tsx'
+import { Architecture, BuiltInDetail, Library, Detail, Swatch, TextField } from './panels.tsx'
 import { load, persist } from './store.ts'
 import './style.css'
 
@@ -85,6 +99,7 @@ const titles = {
   space: '공간 설정',
   config: '건축 치수',
   detail: '가구 편집',
+  builtIn: '기존 요소 편집',
   files: '저장 및 백업',
   layouts: '시안 관리',
 }
@@ -95,6 +110,11 @@ type Drag = {
   prev: Point
   base: Project
   item?: Item
+  builtIn?: BuiltIn
+  pendingBuiltIn?: string
+  pendingBayCover?: boolean
+  pendingDoor?: string
+  pendingFridge?: Item
   moved: boolean
   pan: boolean
 }
@@ -107,20 +127,78 @@ const download = (url: string, name: string) => {
 }
 const targetField = (t: EventTarget | null) =>
   t instanceof HTMLElement && !!t.closest('input,select,textarea,[contenteditable]')
+const readImageDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const img = new Image()
+      img.onload = () => {
+        const max = 512
+        const s = Math.min(1, max / Math.max(img.width, img.height))
+        const c = document.createElement('canvas')
+        c.width = Math.max(1, Math.round(img.width * s))
+        c.height = Math.max(1, Math.round(img.height * s))
+        c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+        resolve(c.toDataURL('image/jpeg', 0.88))
+      }
+      img.onerror = () => reject(new Error('이미지를 불러올 수 없어요.'))
+      img.src = String(reader.result)
+    }
+    reader.onerror = () => reject(new Error('파일을 읽을 수 없어요.'))
+    reader.readAsDataURL(file)
+  })
+const wallpaperLabels: [WallpaperPattern, string][] = [
+  ['silk', '실크 회벽'],
+  ['linen', '린넨'],
+  ['paint', '무광 페인트'],
+  ['temba', '템바보드'],
+  ['wainscot', '웨인스코팅'],
+  ['concrete', '마이크로 시멘트'],
+]
+const tileLabels: [TilePattern, string][] = [
+  ['porcelain', '포세린'],
+  ['marble', '비앙코 마블'],
+  ['terrazzo', '테라조'],
+  ['subway', '서브웨이'],
+  ['mosaic', '모자이크'],
+]
+const tileSizeLabels: [TileSize, string][] = [
+  ['300x300', '300×300'],
+  ['300x600', '300×600'],
+  ['600x600', '600×600'],
+  ['600x1200', '600×1200'],
+]
+const hardwareLabels: [HardwareFinish, string][] = [
+  ['chrome', '크롬'],
+  ['nickel', '무광 니켈'],
+  ['black', '매트 블랙'],
+  ['gold', '브러시드 골드'],
+]
+const partitionLabels: [BathPartition, string][] = [
+  ['glass', '유리 파티션'],
+  ['brick', '조적 하프월'],
+  ['none', '없음'],
+]
 function App({ start, problem }: { start: Project; problem: string }) {
   const [project, setProject] = useState(start),
     past = useRef<Project[]>([]),
     future = useRef<Project[]>([])
   const [tool, setTool] = useState<Tool>('select'),
     [selected, select] = useState(''),
+    [selectedBuiltIn, selectBuiltIn] = useState(''),
     [mode, setMode] = useState<Mode>('3D')
   const [dimensionGroup, showDimensions] = useState('')
   const [points, mark] = useState<Point[]>([]),
     [snapSize, grid] = useState(10),
     [stick, magnet] = useState(true)
   const [labels, names] = useState(true),
-    [cut, wall] = useState(1150),
+    [cut, wall] = useState(0),
     [lid, ceiling] = useState(false)
+  const [panKey, setPanKey] = useState(false),
+    [isPanning, setIsPanning] = useState(false),
+    [, bumpCover] = useState(0),
+    [vrMode, setVrMode] = useState(false),
+    [residents, setResidents] = useState({ woman: false, man: false })
   const saveRevision = useRef(0)
   const savedProject = useRef<Project | null>(null)
   const [status, setStatus] = useState(problem ? '저장 중지' : '자동 저장'),
@@ -138,10 +216,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
     layout = layouts[active],
     { items, style: st } = layout
   const house = useMemo(
-    () => build(config, project.doorWidths, project.mirrored),
-    [config, project.doorWidths, project.mirrored],
+    () => build(config, project.doorWidths, project.mirrored, layout.builtIns),
+    [config, project.doorWidths, project.mirrored, layout.builtIns],
   )
   const f = items.find((f) => f.id === selected)
+  const activeBuiltIn = house.builtIns.find((b) => b.id === selectedBuiltIn)
   const panel = !!titles[tool]
   const issues = useMemo(
     () => items.filter((f) => inspect(f, items, house).issues.length > 0),
@@ -155,9 +234,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
     lid,
     labels,
     selected,
+    selectedBuiltIn,
     points,
     measuring: tool === 'meter',
     dimensionGroup: tool === 'config' ? dimensionGroup : '',
+    residents,
   }
   const toast = (s: string) => {
     notify(s)
@@ -182,23 +263,59 @@ function App({ start, problem }: { start: Project; problem: string }) {
   function edit(v: Partial<Item>, id = selected) {
     commit(revise({ items: items.map((i) => (i.id === id ? { ...i, ...v } : i)) }))
   }
-  function choose(id = '') {
+  function shiftZ(item: Item, delta: number) {
+    const maxZ = Math.max(0, house.config.height - item.h)
+    const nextZ = Math.max(0, Math.min(maxZ, itemZ(item) + delta))
+    edit({ z: nextZ || undefined }, item.id)
+  }
+  function shiftXY(item: Item, dir: number) {
+    const v = view.current?.screenRight() ?? { x: 1, y: 0 }
+    edit({ x: Math.round(item.x + v.x * dir * 100), y: Math.round(item.y + v.y * dir * 100) }, item.id)
+  }
+  function editBuiltIn(id: string, patch: Partial<BuiltInEdit>) {
+    const prev = layout.builtIns ?? {}
+    commit(revise({ builtIns: { ...prev, [id]: { ...prev[id], ...patch } } }))
+  }
+  function resetBuiltIn(id: string) {
+    if (!layout.builtIns?.[id]) return
+    const next = { ...layout.builtIns }
+    delete next[id]
+    commit(revise({ builtIns: Object.keys(next).length ? next : undefined }))
+  }
+  function choose(id = '', builtInId = '') {
     select(id)
+    selectBuiltIn(builtInId)
     showDimensions('')
-    setTool(id ? 'detail' : 'select')
+    setTool(id ? 'detail' : builtInId ? 'builtIn' : 'select')
     mark([])
     paint('')
   }
   function open(t: Tool) {
     choose()
     if (t === tool) return
-    if (mode === 'walk' && ['lib', 'meter', 'style'].includes(t)) setMode('3D')
+    if (mode === 'walk' && ['lib', 'meter'].includes(t)) setMode('3D')
     if (t === 'meter') {
+      setVrMode(false)
       setMode('2D')
       toast('두 점을 누르세요. Shift는 직선, Alt는 벽 맞춤 해제예요.')
     }
     if (t === 'lib' || t === 'meter') ceiling(false)
     setTool(t)
+  }
+  function toggleVrMode(force?: boolean) {
+    const next = force ?? !vrMode
+    setVrMode(next)
+    if (next) {
+      choose()
+      wall(0)
+      ceiling(true)
+      setMode('walk')
+      if (st.photoreal === false) change({ photoreal: true })
+      toast('실사 VR 체험 모드예요. 방 이동 칩이나 360° VR 저장을 이용해 보세요.')
+    } else {
+      ceiling(false)
+      setMode('3D')
+    }
   }
   function history(back: boolean) {
     const a = back ? past : future,
@@ -208,7 +325,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
     b.current.push(project)
     setProject(p)
     if (p.mirrored !== project.mirrored) mark([])
-    if (tool === 'config' || !p.layouts[p.active].items.some((i) => i.id === selected)) choose()
+    if (
+      tool === 'config' ||
+      (tool !== 'builtIn' && !p.layouts[p.active].items.some((i) => i.id === selected))
+    )
+      choose()
   }
   function add(k: Kind, p?: Point) {
     if (items.length >= 300) {
@@ -252,6 +373,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }
   function modeTo(m: Mode) {
     setMode(m)
+    if (m !== 'walk') setVrMode(false)
     if (m === 'walk' || tool !== 'detail') choose()
     ceiling(false)
   }
@@ -301,6 +423,32 @@ function App({ start, problem }: { start: Project; problem: string }) {
     view.current?.sync(info)
   })
   useEffect(() => {
+    const downMod = (e: KeyboardEvent) => {
+      if (e.key === 'Meta' || e.key === 'Control') setPanKey(true)
+    }
+    const upMod = (e: KeyboardEvent) => {
+      if (e.key === 'Meta' || e.key === 'Control') setPanKey(false)
+    }
+    const resetMod = () => {
+      setPanKey(false)
+      setIsPanning(false)
+      if (drag.current && !drag.current.item && !drag.current.builtIn) drag.current = null
+    }
+    const onVisibility = () => {
+      if (document.hidden) resetMod()
+    }
+    window.addEventListener('keydown', downMod)
+    window.addEventListener('keyup', upMod)
+    window.addEventListener('blur', resetMod)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('keydown', downMod)
+      window.removeEventListener('keyup', upMod)
+      window.removeEventListener('blur', resetMod)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+  useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (targetField(e.target)) return
       const k = e.key.toLowerCase(),
@@ -333,16 +481,38 @@ function App({ start, problem }: { start: Project; problem: string }) {
         view.current?.step(...delta[k])
         return
       }
-      if (!f) return
-      if (['delete', 'backspace'].includes(k)) {
-        e.preventDefault()
-        remove()
-      }
-      if (k === 'r') edit({ a: (f.a + 90) % 360 })
-      if (k.startsWith('arrow') && delta[k]) {
-        e.preventDefault()
-        const n = e.altKey ? 1 : (snapSize || 1) * (e.shiftKey ? 10 : 1)
-        edit({ x: f.x + n * delta[k][0], y: f.y + n * delta[k][1] })
+      if (f) {
+        if (['delete', 'backspace'].includes(k)) {
+          e.preventDefault()
+          remove()
+        }
+        if (k === 'r') edit({ a: (f.a + 90) % 360 })
+        if (k.startsWith('arrow') && delta[k]) {
+          e.preventDefault()
+          const n = e.altKey ? 1 : (snapSize || 1) * (e.shiftKey ? 10 : 1)
+          edit({ x: f.x + n * delta[k][0], y: f.y + n * delta[k][1] })
+        }
+      } else if (activeBuiltIn) {
+        if (['delete', 'backspace'].includes(k)) {
+          e.preventDefault()
+          editBuiltIn(
+            activeBuiltIn.id,
+            activeBuiltIn.kind === 'partition' ? { mode: 'open', hidden: true } : { hidden: true },
+          )
+        }
+        if (k === 'r' && activeBuiltIn.kind === 'fixture') {
+          editBuiltIn(activeBuiltIn.id, {
+            a: ((Math.round(activeBuiltIn.a) + 90) % 360 + 360) % 360,
+          })
+        }
+        if (k.startsWith('arrow') && delta[k]) {
+          e.preventDefault()
+          const n = e.altKey ? 1 : (snapSize || 1) * (e.shiftKey ? 10 : 1)
+          editBuiltIn(activeBuiltIn.id, {
+            dx: Math.round(activeBuiltIn.x - activeBuiltIn.baseX + n * delta[k][0]),
+            dy: Math.round(activeBuiltIn.y - activeBuiltIn.baseY + n * delta[k][1]),
+          })
+        }
       }
     }
     window.addEventListener('keydown', keys)
@@ -354,16 +524,47 @@ function App({ start, problem }: { start: Project; problem: string }) {
     e.currentTarget.setPointerCapture(e.pointerId)
     const start = { x: e.clientX, y: e.clientY },
       ground = v.ground(start.x, start.y)
-    const pan = e.button !== 0 || (e.shiftKey && tool !== 'meter')
-    const itemId =
-      mode === 'walk' || pan || tool === 'meter' || tool === 'style' ? '' : v.pick(start.x, start.y)
+    const pan = e.button !== 0 || e.metaKey || e.ctrlKey || (e.shiftKey && tool !== 'meter')
+    setPanKey(e.metaKey || e.ctrlKey)
+    if (pan) setIsPanning(true)
+    const disabled = mode === 'walk' || pan || tool === 'meter' || tool === 'style'
+    const interactive =
+      !pan && tool !== 'meter' && tool !== 'style' ? v.pickInteractive(start.x, start.y) : null
+    const itemId = disabled || interactive ? '' : v.pick(start.x, start.y)
     const item = items.find((f) => f.id === itemId)
-    drag.current = { start, ground, prev: start, base: project, item, moved: false, pan }
+    const hitBuiltIn = !disabled && !interactive && !item ? v.pickBuiltIn(start.x, start.y) : ''
+    const builtIn =
+      hitBuiltIn && hitBuiltIn === selectedBuiltIn
+        ? house.builtIns.find((b) => b.id === hitBuiltIn)
+        : undefined
+    const walkItem =
+      mode === 'walk' && !pan && !interactive && tool !== 'meter' && tool !== 'style'
+        ? items.find((f) => f.id === v.pick(start.x, start.y) && hasInteractiveModel(f.kind))
+        : undefined
+    drag.current = {
+      start,
+      ground,
+      prev: start,
+      base: project,
+      item,
+      builtIn,
+      pendingBuiltIn: builtIn ? '' : hitBuiltIn,
+      pendingBayCover: interactive?.kind === 'bayCover',
+      pendingDoor: interactive?.kind === 'door' ? interactive.id : '',
+      pendingFridge: walkItem,
+      moved: false,
+      pan,
+    }
   }
   function move(e: PE<HTMLDivElement>) {
+    if (panKey && !e.metaKey && !e.ctrlKey) setPanKey(false)
     const g = drag.current,
       v = view.current
     if (!v || !g || !e.isPrimary) return
+    if (e.buttons === 0) {
+      up(e)
+      return
+    }
     const p = { x: e.clientX, y: e.clientY }
     if (distance(p, g.start) < 4 && !g.moved) return
     g.moved = true
@@ -384,24 +585,86 @@ function App({ start, problem }: { start: Project; problem: string }) {
           ),
         )
       }
+    } else if (g.builtIn) {
+      const here = v.ground(p.x, p.y)
+      const round = (n: number) => Math.round(n / (snapSize || 1)) * (snapSize || 1)
+      const b = g.builtIn
+      const nx = round(b.x + here.x - g.ground.x)
+      const ny = round(b.y + here.y - g.ground.y)
+      if (Math.abs(nx) < 30000 && Math.abs(ny) < 30000) {
+        const baseLayout = g.base.layouts[g.base.active]
+        const prevEdit = baseLayout.builtIns?.[b.id] ?? {}
+        setProject(
+          revise(
+            {
+              builtIns: {
+                ...baseLayout.builtIns,
+                [b.id]: {
+                  ...prevEdit,
+                  dx: Math.round(nx - b.baseX),
+                  dy: Math.round(ny - b.baseY),
+                },
+              },
+            },
+            g.base,
+          ),
+        )
+      }
     } else v.move(p.x - g.prev.x, p.y - g.prev.y, g.pan)
     g.prev = p
   }
   function up(e: PE<HTMLDivElement>) {
+    setIsPanning(false)
+    setPanKey(e.metaKey || e.ctrlKey)
     const g = drag.current,
       v = view.current
     if (!v || !g || !e.isPrimary) return
     drag.current = null
     if (e.type === 'pointercancel') {
-      if (g.item) setProject(g.base)
+      if (g.item || g.builtIn) setProject(g.base)
       return
+    }
+    const interactiveMessage = (item: Item, res: { open: boolean; deg?: number }) => {
+      if (hasLiftTop(item.kind)) return res.open ? '리프트업 상판을 올렸어요.' : '리프트업 상판을 내렸어요.'
+      if (hasLampLight(item.kind))
+        return res.open ? '거실 불을 끄고 간접조명을 켰어요.' : '간접조명을 끄고 거실 조명을 켰어요.'
+      if (hasSpeakerAudio(item.kind))
+        return res.open ? '스피커에서 I-found-love 노래를 재생해요.' : '스피커 음악을 정지했어요.'
+      if (hasWardrobeDoors(item.kind)) return res.open ? '옷장 문을 열어 내부 옷을 표시했어요.' : '옷장 문을 닫았어요.'
+      if (res.deg !== undefined)
+        return res.open ? `${item.name} 문을 열었어요 (${res.deg}°)` : `${item.name} 문을 닫았어요.`
+      return res.open ? `${item.name} 문을 열었어요.` : `${item.name} 문을 닫았어요.`
     }
     if (g.item) {
       if (g.moved) {
         remember(g.base)
         save(project)
+      } else if (hasInteractiveModel(g.item.kind)) {
+        const res = v.toggleFridge(g.item.id)
+        bumpCover((n) => n + 1)
+        toast(interactiveMessage(g.item, res))
       }
       choose(g.item.id)
+    } else if (g.builtIn) {
+      if (g.moved) {
+        remember(g.base)
+        save(project)
+      }
+      choose('', g.builtIn.id)
+    } else if (!g.moved && !g.pan && g.pendingFridge) {
+      const res = v.toggleFridge(g.pendingFridge.id)
+      bumpCover((n) => n + 1)
+      toast(interactiveMessage(g.pendingFridge, res))
+    } else if (!g.moved && !g.pan && g.pendingBayCover) {
+      const open = v.toggleBayCover()
+      bumpCover((n) => n + 1)
+      toast(open ? '분리수거장 가림막을 올렸어요.' : '분리수거장 가림막을 내렸어요.')
+    } else if (!g.moved && !g.pan && g.pendingDoor) {
+      const res = v.toggleDoor(g.pendingDoor)
+      bumpCover((n) => n + 1)
+      toast(
+        `${res.name} ${res.open ? '열림' : '닫힘'} · ${res.collisions.length ? res.collisions.join(', ') + ' — 문과 부딪혀요!' : '간섭 없음'}`,
+      )
     } else if (!g.moved && !g.pan && mode !== 'walk') {
       if (tool === 'meter') {
         const p = e.altKey ? g.ground : v.snapMeasure(g.ground)
@@ -413,7 +676,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
       } else if (tool === 'style') {
         const part = v.part(e.clientX, e.clientY)
         paint(part?.id ?? '')
-      } else if (tool === 'detail') choose()
+      } else if (g.pendingBuiltIn) choose('', g.pendingBuiltIn)
+      else if (tool === 'detail' || tool === 'builtIn') choose()
       else if (tool === 'select') {
         const room = house.rooms.find((r) => inside(g.ground, r))
         if (room) toast(room.name + ' · 치수 메뉴에서 벽과 창의 길이를 확인하세요.')
@@ -425,7 +689,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     if (!v) return
     const n = other === active || !layouts[other] ? (active === 0 ? 1 : 0) : other
     const snap = async (l: Layout) => {
-      v.sync({ ...info, layout: l, selected: '', labels: false })
+      const h = build(config, project.doorWidths, project.mirrored, l.builtIns)
+      v.sync({ ...info, house: h, layout: l, selected: '', selectedBuiltIn: '', labels: false })
       await Promise.all([...v.models.values()].map((m) => m.ready))
       return v.image()
     }
@@ -482,12 +747,22 @@ function App({ start, problem }: { start: Project; problem: string }) {
       </header>
       <div className="stage">
         <div
-          className={'viewport ' + (tool === 'meter' ? 'cross' : '')}
+          className={
+            'viewport' +
+            (tool === 'meter'
+              ? ' cross'
+              : isPanning
+                ? ' panning'
+                : panKey && mode !== 'walk'
+                  ? ' pan'
+                  : '')
+          }
           ref={host}
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
           onPointerCancel={up}
+          onLostPointerCapture={up}
           onContextMenu={(e) => e.preventDefault()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -596,6 +871,21 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           </div>
         )}
+        <div className="residentsPill glass">
+          <button
+            type="button"
+            className={residents.woman || residents.man ? 'on' : ''}
+            onClick={() => {
+              const any = residents.woman || residents.man
+              setResidents({ woman: !any, man: !any })
+            }}
+          >
+            {residents.woman || residents.man ? '캐릭터 퇴장' : '캐릭터 입장'}
+          </button>
+          <button type="button" className={vrMode ? 'on' : ''} onClick={() => toggleVrMode()}>
+            실사 VR
+          </button>
+        </div>
         <div className="modes glass">
           {modes.map(([id, name, Icon]) => (
             <button key={id} className={id === mode ? 'activeMode' : ''} onClick={() => modeTo(id)}>
@@ -620,12 +910,132 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <Focus />
           </button>
         </div>
-        {mode === 'walk' && (
+        {mode === 'walk' && !vrMode && (
           <div className="walkHint">휠 아래로 확대 · 위로 축소　|　드래그로 시선 변경 · WASD로 이동</div>
         )}
+        {mode === 'walk' && vrMode && (
+          <div className="vr-bar glass">
+            <div className="vr-rooms">
+              {[
+                ['living', '거실'],
+                ['kitchen', '주방'],
+                ['master', '안방'],
+                ['bath', '공용 욕실'],
+                ['ensuite', '부부 욕실'],
+                ['west', '침실 1'],
+                ['east', '침실 2'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    if (!view.current?.reset(id)) toast('이 공간으로 이동할 수 없어요.')
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <i />
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await view.current?.enterVR()
+                if (res && !res.ok && res.reason) toast(res.reason)
+              }}
+            >
+              WebXR 헤드셋
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const data = view.current?.panorama360()
+                if (data) {
+                  download(data, `${layout.name || '인테리어'}-360vr.jpg`)
+                  toast('360° VR 파노라마 이미지를 저장했어요.')
+                }
+              }}
+            >
+              360° VR 저장
+            </button>
+            <button type="button" className="on" onClick={() => toggleVrMode(false)}>
+              VR 나가기
+            </button>
+          </div>
+        )}
+        {f && mode !== 'walk' && (() => {
+          const z = itemZ(f)
+          const maxZ = Math.max(0, house.config.height - f.h)
+          const supportZ = supportHeight(f, items, house)
+          return (
+            <div className="elevate glass" role="group" aria-label="위아래 이동">
+              <button
+                type="button"
+                title="왼쪽으로 이동 (-100 mm)"
+                aria-label="왼쪽으로 이동"
+                onClick={() => shiftXY(f, -1)}
+              >
+                <ArrowLeft />
+              </button>
+              <button
+                type="button"
+                title="오른쪽으로 이동 (+100 mm)"
+                aria-label="오른쪽으로 이동"
+                onClick={() => shiftXY(f, 1)}
+              >
+                <ArrowRight />
+              </button>
+              {f.kind !== 'rug' && (
+                <>
+                  <i />
+                  <button
+                    type="button"
+                    title="위로 올리기 (+100 mm)"
+                    aria-label="위로 올리기"
+                    disabled={z >= maxZ}
+                    onClick={() => shiftZ(f, 100)}
+                  >
+                    <ArrowUp />
+                  </button>
+                  <output className="elevateVal" aria-label="현재 띄움 값">
+                    {z} mm
+                  </output>
+                  <button
+                    type="button"
+                    title="아래로 내리기 (-100 mm)"
+                    aria-label="아래로 내리기"
+                    disabled={z <= 0}
+                    onClick={() => shiftZ(f, -100)}
+                  >
+                    <ArrowDown />
+                  </button>
+                  {supportZ > 0 && z !== supportZ && (
+                    <button
+                      type="button"
+                      className="elevateSnap"
+                      title={`위 면에 맞추기 (${supportZ} mm)`}
+                      onClick={() => edit({ z: supportZ }, f.id)}
+                    >
+                      {supportZ}↑
+                    </button>
+                  )}
+                </>
+              )}
+              <i />
+              <button
+                type="button"
+                title="90° 회전"
+                aria-label="90도 회전"
+                onClick={() => edit({ a: (f.a + 90) % 360 }, f.id)}
+              >
+                <RotateCw />
+              </button>
+            </div>
+          )
+        })()}
       </div>
       {panel && (
-        <aside key={tool + (tool === 'detail' ? selected : '')}>
+        <aside key={tool + (tool === 'detail' ? selected : tool === 'builtIn' ? selectedBuiltIn : '')}>
           <div className="panelTitle">
             <h2>{titles[tool]}</h2>
             <button title="패널 닫기" onClick={() => choose()}>
@@ -643,6 +1053,31 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 copy={duplicate}
                 remove={remove}
                 alert={toast}
+                fridgeOpen={view.current?.isFridgeOpen(f.id) ?? false}
+                toggleFridge={() => {
+                  const res: { open: boolean; deg?: number } = view.current?.toggleFridge(f.id) ?? {
+                    open: false,
+                  }
+                  bumpCover((n) => n + 1)
+                  if (hasLiftTop(f.kind)) toast(res.open ? '리프트업 상판을 올렸어요.' : '리프트업 상판을 내렸어요.')
+                  else if (hasLampLight(f.kind))
+                    toast(res.open ? '거실 불을 끄고 간접조명을 켰어요.' : '간접조명을 끄고 거실 조명을 켰어요.')
+                  else if (hasSpeakerAudio(f.kind))
+                    toast(res.open ? '스피커에서 I-found-love 노래를 재생해요.' : '스피커 음악을 정지했어요.')
+                  else if (hasWardrobeDoors(f.kind))
+                    toast(res.open ? '옷장 문을 열어 내부 옷을 표시했어요.' : '옷장 문을 닫았어요.')
+                  else if (res.deg !== undefined)
+                    toast(res.open ? `${f.name} 문을 열었어요 (${res.deg}°)` : `${f.name} 문을 닫았어요.`)
+                  else toast(res.open ? f.name + ' 문을 열었어요.' : f.name + ' 문을 닫았어요.')
+                }}
+              />
+            )}
+            {tool === 'builtIn' && activeBuiltIn && (
+              <BuiltInDetail
+                b={activeBuiltIn}
+                house={house}
+                update={(v) => editBuiltIn(activeBuiltIn.id, v)}
+                reset={() => resetBuiltIn(activeBuiltIn.id)}
               />
             )}
             {tool === 'config' && (
@@ -705,6 +1140,22 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   <input type="checkbox" checked={labels} onChange={() => names(!labels)} />
                 </label>
                 <label className="line">
+                  여성 캐릭터 (163cm)
+                  <input
+                    type="checkbox"
+                    checked={residents.woman}
+                    onChange={(e) => setResidents((r) => ({ ...r, woman: e.target.checked }))}
+                  />
+                </label>
+                <label className="line">
+                  남성 캐릭터 (182cm)
+                  <input
+                    type="checkbox"
+                    checked={residents.man}
+                    onChange={(e) => setResidents((r) => ({ ...r, man: e.target.checked }))}
+                  />
+                </label>
+                <label className="line">
                   천장 덮기
                   <input
                     type="checkbox"
@@ -735,52 +1186,350 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     ))}
                   <p>벽 중심선 기준 · mm</p>
                 </section>
-              </>
-            )}
-            {tool === 'style' && (
-              <>
-                <h3>추천 스타일</h3>
-                <div className="columns two">
-                  {presets.map(([name, c1, c2], i) => (
-                    <button
-                      key={name}
-                      className="sample"
-                      onClick={() => commit(revise({ style: style(i) }))}
-                    >
-                      <span
-                        style={{ background: 'linear-gradient(130deg,' + c1 + ' 50%,' + c2 + ' 50%)' }}
-                      />
-                      {name}
+                <section>
+                  <h3>분리수거장 · 방문 작동</h3>
+                  <p>3D/2D 화면에서 수납장 가림막이나 각 방문을 직접 클릭해도 열고 닫을 수 있어요.</p>
+                  <button
+                    className="wide"
+                    onClick={() => {
+                      const open = view.current?.toggleBayCover() ?? false
+                      bumpCover((n) => n + 1)
+                      toast(open ? '분리수거장 가림막을 올렸어요.' : '분리수거장 가림막을 내렸어요.')
+                    }}
+                  >
+                    {view.current?.isBayCoverOpen() ? '분리수거함 가림막 내리기' : '분리수거함 가림막 올리기'}
+                  </button>
+                  {house.doors.map((d) => {
+                    const open = view.current?.isDoorOpen(d.id) ?? true
+                    const hits = view.current?.doorCollisions(d.id) ?? []
+                    return (
+                      <button
+                        className="line"
+                        key={d.id}
+                        onClick={() => {
+                          const res = view.current?.toggleDoor(d.id)
+                          bumpCover((n) => n + 1)
+                          if (res)
+                            toast(
+                              `${res.name} ${res.open ? '열림' : '닫힘'} · ${res.collisions.length ? res.collisions.join(', ') + ' — 문과 부딪혀요!' : '간섭 없음'}`,
+                            )
+                        }}
+                      >
+                        {doorNames[d.id] ? doorNames[d.id] + ' 문' : d.id}
+                        <small style={hits.length ? { color: '#d74134', fontWeight: 600 } : undefined}>
+                          {hits.length ? `충돌 (${hits[0]})` : open ? '열림' : '닫힘'}
+                        </small>
+                      </button>
+                    )
+                  })}
+                </section>
+                <section>
+                  <h3>기존 설비 · 유리벽 편집</h3>
+                  <p>화면에서 변기, 화장대, 주방 상판, 유리벽을 직접 눌러도 편집할 수 있어요.</p>
+                  {house.builtIns.map((b) => (
+                    <button className="line" key={b.id} onClick={() => choose('', b.id)}>
+                      {b.name}
+                      <small>
+                        {b.hidden
+                          ? b.kind === 'partition'
+                            ? '철거 · 개방'
+                            : '숨김'
+                          : b.mode === 'wall'
+                            ? '일반 벽'
+                            : b.edited
+                              ? '수정됨'
+                              : Math.round(b.w) + ' × ' + Math.round(b.d)}
+                      </small>
                     </button>
                   ))}
-                </div>
-                <section>
-                  <h3>전체 색상</h3>
-                  {(['wall', 'oak', 'ceiling'] as const).map((key, i) => (
-                    <Swatch
-                      key={key}
-                      name={['벽지', '마루', '천장'][i]}
-                      value={st[key]}
-                      set={(v) => change({ [key]: v })}
-                    />
-                  ))}
-                </section>
-                <section>
-                  <h3>부분 마감</h3>
-                  <p>화면에서 바닥이나 벽, 고정 설비를 누르면 해당 부분만 색을 바꿀 수 있어요.</p>
-                  {surface && (
-                    <Swatch
-                      name={house.rooms.find((r) => r.id === surface)?.name ?? '선택한 부분'}
-                      value={st.overrides[surface] ?? '#f8f5ee'}
-                      set={(v) => change({ overrides: { ...st.overrides, [surface]: v } })}
-                    />
+                  {Object.keys(layout.builtIns ?? {}).length > 0 && (
+                    <button className="wide" onClick={() => commit(revise({ builtIns: undefined }))}>
+                      기존 요소 모두 원래대로
+                    </button>
                   )}
-                  <button className="wide" onClick={() => change({ overrides: {} })}>
-                    부분 마감 초기화
-                  </button>
                 </section>
               </>
             )}
+            {tool === 'style' && (() => {
+              const bath: BathStyle = st.bath ?? defaultBath()
+              const updateBath = (patch: Partial<BathStyle>) => change({ bath: { ...bath, ...patch } })
+              const sf = surface ? st.surfaces?.[surface] : undefined
+              const updateSurface = (patch: Record<string, unknown>) => {
+                if (!surface) return
+                change({
+                  surfaces: {
+                    ...(st.surfaces ?? {}),
+                    [surface]: { ...(sf ?? {}), ...patch },
+                  },
+                })
+              }
+              return (
+                <>
+                  <h3>추천 스타일</h3>
+                  <div className="columns two">
+                    {presets.map(([name, c1, c2], i) => (
+                      <button
+                        key={name}
+                        className="sample"
+                        onClick={() => commit(revise({ style: style(i) }))}
+                      >
+                        <span
+                          style={{ background: 'linear-gradient(130deg,' + c1 + ' 50%,' + c2 + ' 50%)' }}
+                        />
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="line">
+                    실사 PBR · 실내 조명
+                    <input
+                      type="checkbox"
+                      checked={st.photoreal !== false}
+                      onChange={(e) => change({ photoreal: e.target.checked })}
+                    />
+                  </label>
+                  <section>
+                    <h3>전체 색상</h3>
+                    {(['wall', 'oak', 'ceiling'] as const).map((key, i) => (
+                      <Swatch
+                        key={key}
+                        name={['벽지', '마루', '천장'][i]}
+                        value={st[key]}
+                        set={(v) => change({ [key]: v })}
+                      />
+                    ))}
+                  </section>
+                  <section>
+                    <h3>벽지 질감 · 패턴</h3>
+                    <div className="chip-grid">
+                      {wallpaperLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={(st.wallFinish ?? 'silk') === id ? 'on' : ''}
+                          onClick={() => change({ wallFinish: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="wide upload-btn">
+                      <Upload />내 패턴 사진 적용
+                      <input
+                        hidden
+                        type="file"
+                        accept="image/*"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0]
+                          e.target.value = ''
+                          if (!file) return
+                          try {
+                            const url = await readImageDataUrl(file)
+                            change({ wallFinish: 'custom', wallImage: url })
+                            toast('업로드한 벽지 이미지를 적용했어요.')
+                          } catch (err) {
+                            toast((err as Error).message)
+                          }
+                        }}
+                      />
+                    </label>
+                  </section>
+                  <section>
+                    <h3>화장실 인테리어</h3>
+                    <div className="columns two">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('walk')
+                          view.current?.reset('bath')
+                        }}
+                      >
+                        공용 욕실 보기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('walk')
+                          view.current?.reset('ensuite')
+                        }}
+                      >
+                        부부 욕실 보기
+                      </button>
+                    </div>
+                    <p>벽 타일</p>
+                    <div className="chip-grid">
+                      {tileLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.wallTile === id ? 'on' : ''}
+                          onClick={() => updateBath({ wallTile: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="chip-grid">
+                      {tileSizeLabels.slice(1).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.wallTileSize === id ? 'on' : ''}
+                          onClick={() => updateBath({ wallTileSize: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <Swatch
+                      name="욕실 벽 색상"
+                      value={bath.wallColor}
+                      set={(v) => updateBath({ wallColor: v })}
+                    />
+                    <p>바닥 타일</p>
+                    <div className="chip-grid">
+                      {tileLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.floorTile === id ? 'on' : ''}
+                          onClick={() => updateBath({ floorTile: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <Swatch
+                      name="욕실 바닥 색상"
+                      value={bath.floorColor}
+                      set={(v) => updateBath({ floorColor: v })}
+                    />
+                    <Swatch
+                      name="타일 줄눈 색상"
+                      value={bath.groutColor}
+                      set={(v) => updateBath({ groutColor: v })}
+                    />
+                    <label>
+                      <div className="line">
+                        줄눈 두께
+                        <b>{bath.groutWidth.toFixed(1)} mm</b>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={4}
+                        step={0.5}
+                        value={bath.groutWidth}
+                        onChange={(e) => updateBath({ groutWidth: +e.target.value })}
+                      />
+                    </label>
+                    <p>수전 · 하드웨어</p>
+                    <div className="chip-grid">
+                      {hardwareLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.hardware === id ? 'on' : ''}
+                          onClick={() => updateBath({ hardware: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p>샤워 파티션</p>
+                    <div className="chip-grid">
+                      {partitionLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.partition === id ? 'on' : ''}
+                          onClick={() => updateBath({ partition: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <label className="line">
+                      거울장 간접 LED
+                      <input
+                        type="checkbox"
+                        checked={bath.mirrorLed}
+                        onChange={(e) => updateBath({ mirrorLed: e.target.checked })}
+                      />
+                    </label>
+                  </section>
+                  <section>
+                    <h3>부분 마감 (클릭 선택)</h3>
+                    <p>3D/1인칭 화면에서 특정 벽면이나 바닥을 누르면 그 면만 벽지/타일을 바꿀 수 있어요.</p>
+                    {surface && (
+                      <>
+                        <Swatch
+                          name={house.rooms.find((r) => r.id === surface)?.name ?? '선택한 벽·바닥'}
+                          value={sf?.color ?? st.overrides[surface] ?? st.wall}
+                          set={(v) => {
+                            change({
+                              overrides: { ...st.overrides, [surface]: v },
+                              surfaces: {
+                                ...(st.surfaces ?? {}),
+                                [surface]: { ...(sf ?? {}), color: v },
+                              },
+                            })
+                          }}
+                        />
+                        <div className="chip-grid">
+                          {(['silk', 'temba', 'wainscot', 'concrete'] as WallpaperPattern[]).map((wp) => (
+                            <button
+                              key={wp}
+                              type="button"
+                              className={sf?.wallpaper === wp && !sf?.tile ? 'on' : ''}
+                              onClick={() => updateSurface({ wallpaper: wp, tile: undefined })}
+                            >
+                              {wallpaperLabels.find((x) => x[0] === wp)?.[1]}
+                            </button>
+                          ))}
+                          {(['porcelain', 'marble', 'terrazzo'] as TilePattern[]).map((tl) => (
+                            <button
+                              key={tl}
+                              type="button"
+                              className={sf?.tile === tl ? 'on' : ''}
+                              onClick={() => updateSurface({ tile: tl })}
+                            >
+                              {tileLabels.find((x) => x[0] === tl)?.[1]}
+                            </button>
+                          ))}
+                        </div>
+                        <label className="wide upload-btn">
+                          <Upload />이 면에 사진 입히기
+                          <input
+                            hidden
+                            type="file"
+                            accept="image/*"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]
+                              e.target.value = ''
+                              if (!file) return
+                              try {
+                                const url = await readImageDataUrl(file)
+                                updateSurface({ wallpaper: 'custom', image: url, tile: undefined })
+                                toast('선택한 면에 이미지를 입혔어요.')
+                              } catch (err) {
+                                toast((err as Error).message)
+                              }
+                            }}
+                          />
+                        </label>
+                      </>
+                    )}
+                    <button
+                      className="wide"
+                      onClick={() => change({ overrides: {}, surfaces: undefined })}
+                    >
+                      부분 마감 초기화
+                    </button>
+                  </section>
+                </>
+              )
+            })()}
             {tool === 'light' && (
               <>
                 {(['light', 'warm', 'sun'] as const).map((key, i) => (
@@ -961,8 +1710,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 <section>
                   <h3>빠른 조작</h3>
                   <p>
-                    빈 곳을 끌어 회전하고, 우클릭 드래그로 화면을 옮겨요. 휠은 확대·축소예요. 2D에서는
-                    바로 끌어서 화면을 옮겨요. 1인칭은 휠을 아래로 돌리면 확대되고 위로 돌리면 축소돼요.
+                    3D 빈 곳을 끌어 회전하고, ⌘ / Ctrl + 드래그 또는 우클릭 드래그로 화면을 옮겨요.
+                    휠은 확대·축소예요. 1인칭은 휠을 아래로 돌리면 확대되고 위로 돌리면 축소돼요.
                   </p>
                   <p>
                     가구를 잡아 옮기고 R로 회전하세요. 방향키는 설정한 간격만큼, Alt와 함께 누르면 1 mm씩

@@ -1,5 +1,7 @@
 import { get, set, type UseStore } from 'idb-keyval'
-import { initial, parse, type Project } from './project.ts'
+import { build } from './architecture.ts'
+import { inspect } from './checks.ts'
+import { create, hasLampLight, initial, isFridge, parse, reflectItem, type Kind, type Project } from './project.ts'
 
 const key = 'home-studio:1'
 let connection: Promise<IDBDatabase> | undefined
@@ -30,10 +32,46 @@ const database: UseStore = async (mode, callback) => {
   })
   return callback(tx.objectStore('projects'))
 }
+function upgradeHome(p: Project): Project {
+  if (p.planRevision === '56A-4') return p
+  return {
+    ...p,
+    planRevision: '56A-4',
+    layouts: p.layouts.map((l) => {
+      const h = build(p.config, p.doorWidths, p.mirrored, l.builtIns)
+      const items = [...l.items]
+      const place = (kind: Kind) => {
+        const item = create(kind)
+        return p.mirrored ? reflectItem(item, h.w) : item
+      }
+      if (!items.some((i) => isFridge(i.kind))) {
+        const fridge = place('homeFridge')
+        if (inspect(fridge, items, h).issues.length === 0) items.push(fridge)
+      }
+      if (!items.some((i) => i.kind === 'homeRecycleBin')) {
+        const bin = place('homeRecycleBin')
+        if (inspect(bin, items, h).issues.length === 0) items.push(bin)
+      }
+      if (!items.some((i) => ['washer', 'dryer', 'homeWasherTower'].includes(i.kind))) {
+        const tower = place('homeWasherTower')
+        if (inspect(tower, items, h).issues.length === 0) items.push(tower)
+      }
+      if (!items.some((i) => i.kind === 'homeUmbrellaStand')) {
+        const stand = place('homeUmbrellaStand')
+        if (inspect(stand, items, h).issues.length === 0) items.push(stand)
+      }
+      if (!items.some((i) => hasLampLight(i.kind))) {
+        const lamp = place('homeFloorLamp')
+        if (inspect(lamp, items, h).issues.length === 0) items.push(lamp)
+      }
+      return items.length === l.items.length ? l : { ...l, items }
+    }),
+  }
+}
 export async function load() {
   try {
     const data = await get<string>(key, database)
-    return data ? parse(data) : initial()
+    return data ? upgradeHome(parse(data)) : initial()
   } catch {
     throw Error('이 브라우저에서 기존 저장본을 열 수 없어요. JSON 백업을 사용해 주세요.')
   }

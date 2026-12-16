@@ -28,9 +28,82 @@ export function masterClear(c: Config) {
 }
 export type Point = { x: number; y: number }
 export type Rect = Point & { w: number; d: number; a: number }
-export type Part = Rect & { id: string; role: string; mat: string; z: number; h: number; shape: string }
-export type Swing = Point & { r: number; start: number; end: number; id: string }
+export type Part = Rect & {
+  id: string
+  role: string
+  mat: string
+  z: number
+  h: number
+  shape: string
+  owner?: string
+  color?: string
+}
+export type Swing = Point & { r: number; start: number; end: number; id: string; ext?: boolean }
+export type BayCover = { x: number; y: number; width: number; topZ: number; bottomZ: number }
 export type Room = Rect & { id: string; name: string; mat: string }
+export type BuiltInMode = 'glass' | 'wall' | 'open'
+export type BuiltInEdit = {
+  name?: string
+  dx?: number
+  dy?: number
+  w?: number
+  d?: number
+  h?: number
+  a?: number
+  color?: string
+  hidden?: boolean
+  mode?: BuiltInMode
+}
+export type BuiltIn = Rect & {
+  id: string
+  kind: 'fixture' | 'partition'
+  name: string
+  h: number
+  baseX: number
+  baseY: number
+  baseW: number
+  baseD: number
+  baseH: number
+  defaultColor: string
+  color: string
+  hidden: boolean
+  mode?: BuiltInMode
+  axis?: 'h' | 'v'
+  edited: boolean
+}
+export const fixtureNames: Record<string, string> = {
+  'main-wc': '공용 욕실 변기',
+  'main-basin': '공용 욕실 세면대',
+  'main-tub': '공용 욕실 욕조',
+  'en-wc': '부부 욕실 변기',
+  'en-basin': '부부 욕실 세면대',
+  'dress-storage': '드레스룸 화장대',
+  'counter-n': '주방 싱크대',
+  'counter-e': '주방 조리대',
+  'counter-s': '주방 아일랜드',
+  'storage-core': '현관 신발장',
+  'pantry-shelf-n': '현관 팬트리 상단 수납장',
+  'pantry-shelf-e': '현관 팬트리 측면 수납장',
+  'bedding-pantry-n': '침구 팬트리 상단 선반',
+  'bedding-pantry-w': '침구 팬트리 좌측 선반',
+  'bedding-pantry-e': '침구 팬트리 우측 선반',
+  'closet-pantry-n': '드레스룸 팬트리 상단 선반',
+  'closet-pantry-w': '드레스룸 팬트리 좌측 선반',
+  'closet-pantry-e': '드레스룸 팬트리 우측 선반',
+  'utility-core': '다용도실 설비 기둥',
+  'fridge-divider': '냉장고장 칸막이',
+  'fridge-side': '냉장고장 측판',
+}
+export const partitionNames: Record<string, string> = {
+  'bed-divider.4950': '침실 유리벽',
+  'east-s.3240': '침실 2 발코니 유리문',
+  'dressing.11140': '드레스룸 유리문',
+  'entry-s.210': '현관 수납 유리문',
+  'entry-s.2040': '팬트리 유리문',
+  'utility-divider.850': '다용도실 유리문',
+  'utility-inner.5120': '보조 발코니 유리문',
+}
+export const builtInNames: Record<string, string> = { ...partitionNames, ...fixtureNames }
 export const rect = (x: number, y: number, w: number, d: number, a = 0): Rect => ({ x, y, w, d, a })
 export const rad = (a: number) => (a * Math.PI) / 180
 export const distance = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.y - p.y)
@@ -98,7 +171,12 @@ export const doorNames: Record<string, string> = {
   'suite-w.3810': '안방',
   'ensuite-e.2840': '부부 욕실',
 }
-export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = false) {
+export function build(
+  c: Config = defaults,
+  widths: DoorWidths = {},
+  mirrored = false,
+  builtIns: Record<string, BuiltInEdit> = {},
+) {
   if (
     !widths ||
     typeof widths !== 'object' ||
@@ -180,9 +258,11 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
   const span = (x: number, y: number, right: number, bottom: number) =>
     rect((x + right) / 2, (y + bottom) / 2, right - x, bottom - y)
   const parts: Part[] = [],
-    solid: (Rect & { id: string })[] = [],
+    solid: (Rect & { id: string; h?: number })[] = [],
     doors: Swing[] = [],
-    rooms: Room[] = []
+    rooms: Room[] = [],
+    builtInList: BuiltIn[] = []
+  const sign = mirrored ? -1 : 1
   const box = (
     id: string,
     role: string,
@@ -195,8 +275,15 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     h: number,
     a = 0,
     shape = 'box',
+    owner?: string,
+    color?: string,
   ) => {
-    if (w > 0 && d > 0 && h > 0) parts.push({ ...rect(x, y, w, d, a), id, role, mat, z, h, shape })
+    if (w > 0 && d > 0 && h > 0) {
+      const part: Part = { ...rect(x, y, w, d, a), id, role, mat, z, h, shape }
+      if (owner) part.owner = owner
+      if (color) part.color = color
+      parts.push(part)
+    }
   }
   const bounds = (x: number, y: number, x2: number, y2: number, suite: boolean) => {
     const ty = suite ? suiteY : Y
@@ -217,8 +304,9 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     if (id === 'dress') r = span(bathAxis, suiteY(2750), Math.max(suiteRight + o, storageRight), u)
     if (id === 'entry') r = span(0, u, o + bed.entryWall, v)
     if (id === 'hall') r = span(o + bed.entryWall, u, e, v)
-    rooms.push({ ...r, id, name, mat })
-    box(id, 'floor', mat, r.x, r.y, r.w, r.d, -88, 88)
+    const floorMat = id === 'pantry' || id === 'closet' ? 'tile' : mat
+    rooms.push({ ...r, id, name, mat: floorMat })
+    box(id, 'floor', floorMat, r.x, r.y, r.w, r.d, -88, 88)
     box(id + '.lid', 'ceiling', 'ceiling', r.x, r.y, r.w, r.d, c.height, 80)
   }
   const H = c.height
@@ -278,12 +366,14 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       h: number,
       blocked = false,
       shift = 0,
+      owner?: string,
+      color?: string,
     ) => {
       const mid = (a + b) / 2,
         F = axis + shift
       const r = hor ? rect(mid, F, b - a, t) : rect(F, mid, t, b - a)
-      box(key, role, mat, r.x, r.y, r.w, r.d, z, h)
-      if (blocked) solid.push({ ...r, id: key })
+      box(key, role, mat, r.x, r.y, r.w, r.d, z, h, 0, 'box', owner, color)
+      if (blocked) solid.push({ ...r, id: key, h: z + h })
     }
     let segment = 0
     const wall = (a: number, b: number) => {
@@ -293,6 +383,17 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
         const turn = suiteY(2750)
         line(key, 'wall', 'wall', a, turn, th, 0, H, true)
         line(key + '.inset', 'wall', 'wall', turn, b, th, 0, H, true, storageRight - suiteRight)
+        return
+      }
+      const shoeL = X(950) + 12,
+        shoeR = o + bed.entryWall
+      if (id === 'entry-s' && a < shoeR && b > shoeL && !builtIns['storage-core']?.hidden) {
+        const drawPart = (subKey: string, sa: number, sb: number) => {
+          line(subKey, 'wall', 'wall', sa, sb, th, 0, H, true)
+          for (const s of [-1, 1]) line(subKey + '.base' + s, 'trim', 'trim', sa, sb, 12, 0, 75, false, (s * th) / 2)
+        }
+        if (a < shoeL) drawPart(key + '.left', a, shoeL)
+        if (shoeR < b) drawPart(key + '.right', shoeR, b)
         return
       }
       line(key, 'wall', 'wall', a, b, th, 0, H, true)
@@ -368,6 +469,116 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       }
       if (door && (b - a < 440 || a < last || b > end))
         throw Error(doorNames[key] + ' 문을 설치할 폭이 부족해요.')
+      if (Object.hasOwn(partitionNames, key)) {
+        const baseA = a,
+          baseB = b,
+          baseLen = baseB - baseA,
+          baseMid = (baseA + baseB) / 2,
+          baseTop = c.windowTop,
+          baseTh = th
+        const edit = builtIns[key]
+        const mode: BuiltInMode = edit?.hidden ? 'open' : (edit?.mode ?? 'glass')
+        const spanLen = edit ? Math.max(200, Math.min(end - start, edit.w ?? baseLen)) : baseLen
+        const partTh = edit ? Math.max(20, Math.min(600, edit.d ?? baseTh)) : baseTh
+        const partTop = edit ? Math.max(200, Math.min(H, edit.h ?? baseTop)) : baseTop
+        const shiftAlong = hor ? (edit?.dx ?? 0) * sign : (edit?.dy ?? 0)
+        const shiftPerp = hor ? (edit?.dy ?? 0) : (edit?.dx ?? 0) * sign
+        if (edit) {
+          const minStart = Math.max(last, start)
+          const maxEnd = end
+          const targetMid = Math.max(
+            minStart + spanLen / 2,
+            Math.min(maxEnd - spanLen / 2, baseMid + shiftAlong),
+          )
+          a = Math.max(minStart, targetMid - spanLen / 2)
+          b = Math.min(maxEnd, targetMid + spanLen / 2)
+        }
+        const defaultColor = mode === 'wall' ? '#f7f5ef' : '#fafafa'
+        builtInList.push({
+          ...rect(
+            hor ? (a + b) / 2 : axis + shiftPerp,
+            hor ? axis + shiftPerp : (a + b) / 2,
+            hor ? b - a : partTh,
+            hor ? partTh : b - a,
+          ),
+          id: key,
+          kind: 'partition',
+          name: edit?.name || partitionNames[key],
+          h: partTop,
+          baseX: hor ? baseMid : axis,
+          baseY: hor ? axis : baseMid,
+          baseW: hor ? baseLen : baseTh,
+          baseD: hor ? baseTh : baseLen,
+          baseH: baseTop,
+          defaultColor,
+          color: edit?.color ?? defaultColor,
+          hidden: mode === 'open',
+          mode,
+          axis: hor ? 'h' : 'v',
+          edited: !!edit,
+        })
+        wall(last, a)
+        last = b
+        if (mode === 'open') continue
+        if (mode === 'wall') {
+          line(key + '.solidwall', 'wall', 'wall', a, b, partTh, 0, partTop, true, shiftPerp, key, edit?.color)
+          if (partTop < H) line(key + '.head', 'header', 'wall', a, b, partTh, partTop, H - partTop, false, shiftPerp, key)
+          continue
+        }
+        if (partTop < H) line(key + '.head', 'header', 'wall', a, b, partTh, partTop, H - partTop, false, shiftPerp, key)
+        const interior = !ext && type === 'slider'
+        line(key + '.track', 'frame', 'frame', a, b, partTh, 0, 40, !interior, shiftPerp, key, edit?.color)
+        line(key + '.rail', 'frame', 'frame', a, b, partTh, partTop - 42, 42, false, shiftPerp, key, edit?.color)
+        const n = b - a > 2200 ? 3 : 2
+        for (let k = 0; k < n; k++) {
+          const x = a + ((b - a) * k) / n,
+            y = a + ((b - a) * (k + 1)) / n
+          line(
+            key + '.glass' + k,
+            interior ? 'slider' : 'glass',
+            'glass',
+            x,
+            y,
+            12,
+            30,
+            partTop - 62,
+            false,
+            shiftPerp + (k % 2 ? 14 : -14),
+            key,
+          )
+          if (k)
+            line(
+              key + '.mullion' + k,
+              interior ? 'slider' : 'frame',
+              'frame',
+              x - 19,
+              x + 19,
+              Math.min(64, partTh),
+              0,
+              partTop,
+              false,
+              shiftPerp,
+              key,
+              edit?.color,
+            )
+        }
+        for (const [j, x] of [a, b].entries())
+          line(
+            key + '.jamb' + j,
+            'frame',
+            'frame',
+            x - 20,
+            x + 20,
+            partTh + 18,
+            0,
+            partTop,
+            true,
+            shiftPerp,
+            key,
+            edit?.color,
+          )
+        continue
+      }
       wall(last, a)
       last = b
       const sill = type === 'high' ? 1120 : type === 'window' ? c.sill : 0,
@@ -409,13 +620,14 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       } else {
         const h = hinge === 1 ? a : b,
           R = b - a
-        const s = {
+        const s: Swing = {
           id: key,
           x: hor ? h : axis,
           y: hor ? axis : h,
           r: R,
           start: hor ? (hinge === 1 ? 0 : 180) : hinge * 90,
           end: hor ? side * 90 : side === 1 ? 0 : 180,
+          ext: !!ext,
         }
         if (s.end - s.start > 180) s.end -= 360
         if (s.start - s.end > 180) s.end += 360
@@ -440,8 +652,23 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     }
     wall(last, end)
   }
+  const dressWall = span(storageLeft, u - i, storageRight, u + i)
+  solid.push({ ...dressWall, id: 'dress-wall', h: H })
+  box('dress-wall', 'wall', 'wall', dressWall.x, dressWall.y, dressWall.w, dressWall.d, 0, H)
+  for (const s of [-1, 1])
+    box(
+      'dress-wall.base' + s,
+      'trim',
+      'trim',
+      dressWall.x,
+      dressWall.y + s * i,
+      dressWall.w,
+      12,
+      0,
+      75,
+    )
   const cap = span(fridgeX, fridgeY - c.inside, fridgeX + k.depth, fridgeY)
-  solid.push({ ...cap, id: 'fridge-end' })
+  solid.push({ ...cap, id: 'fridge-end', h: H })
   box('fridge-end', 'fixture', 'wall', cap.x, cap.y, cap.w, cap.d, 0, H)
   const niche = span(fridgeX, fridgeY, fridgeX + k.depth, suiteTop)
   box(
@@ -456,6 +683,278 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     H - k.height,
   )
   box('fridge-joint', 'fixture', 'hardware', niche.x, fridgeY + k.fridge, niche.w, 4, 0, 2)
+  const addSimpleBuiltIn = (
+    id: string,
+    r: Rect,
+    baseH: number,
+    mat: string,
+    defaultColor: string,
+  ) => {
+    const edit = builtIns[id]
+    const hidden = !!edit?.hidden
+    const w = Math.max(20, edit?.w ?? r.w)
+    const d = Math.max(20, edit?.d ?? r.d)
+    const h = Math.max(50, edit?.h ?? baseH)
+    const a = (edit?.a ?? 0) * sign
+    const resolved = rect(r.x + (edit?.dx ?? 0) * sign, r.y + (edit?.dy ?? 0), w, d, a)
+    builtInList.push({
+      ...resolved,
+      id,
+      kind: 'fixture',
+      name: edit?.name || fixtureNames[id],
+      h,
+      baseX: r.x,
+      baseY: r.y,
+      baseW: r.w,
+      baseD: r.d,
+      baseH,
+      defaultColor,
+      color: edit?.color ?? defaultColor,
+      hidden,
+      edited: !!edit,
+    })
+    if (hidden) return
+    solid.push({ ...resolved, id, h })
+    box(id, 'fixture', mat, resolved.x, resolved.y, resolved.w, resolved.d, 0, h, resolved.a, 'box', id, edit?.color)
+  }
+  addSimpleBuiltIn(
+    'fridge-divider',
+    span(fridgeX, fridgeY + k.fridge - 11, fridgeX + k.depth, fridgeY + k.fridge + 11),
+    k.height,
+    'frame',
+    '#fafafa',
+  )
+  addSimpleBuiltIn(
+    'fridge-side',
+    span(fridgeX, suiteTop - 28, fridgeX + k.depth, suiteTop),
+    H,
+    'charcoal',
+    '#343839',
+  )
+  type PantryContent = 'none' | 'luggage' | 'duvets' | 'pillows'
+  const addPantryShelf = (
+    id: string,
+    r: Rect,
+    face: 's' | 'w' | 'e',
+    opts?: { openBack?: boolean; shelfZs?: number[]; content?: PantryContent },
+  ) => {
+    const edit = builtIns[id]
+    const hidden = !!edit?.hidden
+    const w = Math.max(80, edit?.w ?? r.w)
+    const d = Math.max(80, edit?.d ?? r.d)
+    const h = Math.max(200, edit?.h ?? 2150)
+    const a = (edit?.a ?? 0) * sign
+    const resolved = rect(r.x + (edit?.dx ?? 0) * sign, r.y + (edit?.dy ?? 0), w, d, a)
+    builtInList.push({
+      ...resolved,
+      id,
+      kind: 'fixture',
+      name: edit?.name || fixtureNames[id],
+      h,
+      baseX: r.x,
+      baseY: r.y,
+      baseW: r.w,
+      baseD: r.d,
+      baseH: 2150,
+      defaultColor: '#f7f7f5',
+      color: edit?.color ?? '#f7f7f5',
+      hidden,
+      edited: !!edit,
+    })
+    if (hidden) return
+    solid.push({ ...resolved, id, h })
+    const pAdd = (
+      key: string,
+      mat: string,
+      dx: number,
+      dy: number,
+      pw: number,
+      pd: number,
+      z: number,
+      ph: number,
+      shape = 'box',
+      customColor?: string,
+    ) => {
+      const pt = offset(resolved, resolved.a, dx, dy)
+      const color =
+        customColor ?? (edit?.color && mat === 'frame' ? edit.color : mat === 'frame' ? '#f7f7f5' : undefined)
+      box(id + '.' + key, 'fixture', mat, pt.x, pt.y, pw, pd, z, ph, resolved.a, shape, id, color)
+    }
+    const shelves = opts?.shelfZs ?? [260, 620, 980, 1340, 1700]
+    const content = opts?.content ?? 'none'
+    const shelfCol = '#f7f7f5'
+    if (face === 's') {
+      if (!opts?.openBack) pAdd('back', 'frame', 0, -d / 2 + 11, w, 22, 0, h)
+      for (const s of [-1, 1]) pAdd('side' + s, 'frame', s * (w / 2 - 12), 0, 24, d, 0, h)
+      if (w > 900) pAdd('mid', 'frame', 0, 0, 22, d, 0, h)
+      for (const z of shelves)
+        if (z + 24 < h) pAdd('shelf' + z, 'frame', 0, 0, Math.max(20, w - 48), d, z, 24, 'box', shelfCol)
+      if (h > 1780) pAdd('upper', 'frame', 0, 0, w, d, Math.max(shelves.at(-1)! + 24, 1764), h - Math.max(shelves.at(-1)! + 24, 1764))
+    } else {
+      const backX = face === 'w' ? w / 2 - 11 : -w / 2 + 11
+      if (!opts?.openBack) pAdd('back', 'frame', backX, 0, 22, d, 0, h)
+      for (const s of [-1, 1]) pAdd('side' + s, 'frame', 0, s * (d / 2 - 12), w, 24, 0, h)
+      for (const z of shelves)
+        if (z + 24 < h) pAdd('shelf' + z, 'frame', 0, 0, w, Math.max(20, d - 48), z, 24, 'box', shelfCol)
+      if (h > 1780) pAdd('upper', 'frame', 0, 0, w, d, Math.max(shelves.at(-1)! + 24, 1764), h - Math.max(shelves.at(-1)! + 24, 1764))
+    }
+    if (content === 'luggage' && h > 640) {
+      const bags: [number, number, number, number, string][] = [
+        [-Math.min(340, w * 0.27), 360, 250, 560, '#2f3e52'],
+        [-Math.min(720, w * 0.14) + Math.min(340, w * 0.27) * 0.5, 310, 220, 490, '#c6bfb5'],
+      ]
+      for (const [bi, [bx, bw, bd, bh, bcol]] of bags.entries()) {
+        pAdd(`luggage${bi}.body`, 'charcoal', bx, 10, bw, bd, 38, bh, 'box', bcol)
+        pAdd(`luggage${bi}.handle`, 'hardware', bx, -bd * 0.15, 110, 24, 38 + bh, 75)
+        for (const wx of [-1, 1])
+          for (const wy of [-1, 1])
+            pAdd(`luggage${bi}.wheel${wx}${wy}`, 'charcoal', bx + wx * (bw * 0.36), 10 + wy * (bd * 0.34), 30, 30, 0, 38, 'round')
+      }
+    } else if (content === 'duvets') {
+      const colors = ['#f4eee2', '#cfd6dc', '#dfd2be', '#e0cbc4']
+      const spanAxis = face === 's' ? w - 80 : d - 80
+      for (const [si, sz] of shelves.slice(0, 4).entries()) {
+        if (sz + 240 >= h) continue
+        const n = spanAxis > 1000 ? 3 : 2
+        for (let k = 0; k < n; k++) {
+          const offsetPos = ((k + 0.5) / n - 0.5) * spanAxis
+          const px = face === 's' ? offsetPos : 0
+          const py = face === 's' ? 0 : offsetPos
+          const pw = face === 's' ? Math.min(420, spanAxis / n - 30) : Math.max(40, w - 46)
+          const pd = face === 's' ? Math.max(40, d - 46) : Math.min(340, spanAxis / n - 30)
+          pAdd(`duvet${si}_${k}`, 'cabinet', px, py, pw, pd, sz + 26, 195, 'box', colors[(si + k) % colors.length])
+        }
+      }
+    } else if (content === 'pillows') {
+      const colors = ['#faf9f5', '#e8dfd1', '#dde4ea']
+      for (const [si, sz] of shelves.slice(0, 4).entries()) {
+        if (sz + 210 >= h) continue
+        for (const stack of [0, 1])
+          pAdd(
+            `pillow${si}_${stack}`,
+            'cabinet',
+            0,
+            0,
+            Math.max(40, w - 50),
+            Math.max(60, d - 80),
+            sz + 26 + stack * 92,
+            82,
+            'box',
+            colors[(si + stack) % colors.length],
+          )
+      }
+    }
+  }
+  // 1) 현관 팬트리 (storage: 캐리어 + 우산 ㄱ자)
+  addPantryShelf(
+    'pantry-shelf-n',
+    span(o, Y(2320) + o + 10, X(1400) - i, Y(2320) + o + 340),
+    's',
+    { openBack: true, shelfZs: [660, 1020, 1380, 1740], content: 'luggage' },
+  )
+  addPantryShelf(
+    'pantry-shelf-e',
+    span(X(950) + 12, Y(2320) + o + 340, X(1400) - i, Y(3250)),
+    'w',
+  )
+  // 2) 침구류 팬트리 (pantry: ㄷ자 + 겨울 이불 · 베개)
+  addPantryShelf(
+    'bedding-pantry-n',
+    span(X(1400) + i, Y(2320) + o + 10, X(3200) - o, Y(2320) + o + 340),
+    's',
+    { openBack: true, content: 'duvets' },
+  )
+  addPantryShelf(
+    'bedding-pantry-w',
+    span(X(1400) + i, Y(2320) + o + 340, o + bed.entryWall, Y(3250)),
+    'e',
+    { content: 'pillows' },
+  )
+  addPantryShelf(
+    'bedding-pantry-e',
+    span(X(3200) - o - 310, Y(2320) + o + 340, X(3200) - o, u - i - 10),
+    'w',
+    { content: 'duvets' },
+  )
+  // 3) 드레스룸 위 팬트리 (closet: 빈 ㄷ자)
+  addPantryShelf(
+    'closet-pantry-n',
+    span(bathRight, suiteY(1310) + o, suiteRight, suiteY(1310) + o + 350),
+    's',
+  )
+  addPantryShelf(
+    'closet-pantry-w',
+    span(bathRight, suiteY(1310) + o + 350, bathRight + 350, suiteY(2750) - i - 10),
+    'e',
+  )
+  addPantryShelf(
+    'closet-pantry-e',
+    span(suiteRight - 350, suiteY(1310) + o + 350, suiteRight, suiteY(2750) - i - 10),
+    'w',
+    { openBack: true },
+  )
+  const bayTop = fridgeY + k.fridge + 11
+  const bayBottom = suiteTop - 28
+  const bayCover: BayCover = {
+    x: fridgeX + k.depth - 14,
+    y: (bayTop + bayBottom) / 2,
+    width: Math.max(200, bayBottom - bayTop),
+    topZ: k.height - 16,
+    bottomZ: 24,
+  }
+  if (H > k.height) {
+    const upperH = H - k.height
+    const upperNiche = span(fridgeX, fridgeY, fridgeX + k.depth, suiteTop - 28)
+    const trimH = Math.min(24, upperH)
+    if (upperH > trimH)
+      box(
+        'fridge-upper.box',
+        'fixture',
+        'frame',
+        upperNiche.x,
+        upperNiche.y,
+        upperNiche.w,
+        upperNiche.d,
+        k.height,
+        upperH - trimH,
+      )
+    box(
+      'fridge-upper.trim',
+      'fixture',
+      'charcoal',
+      upperNiche.x,
+      upperNiche.y,
+      upperNiche.w,
+      upperNiche.d,
+      H - trimH,
+      trimH,
+    )
+    box(
+      'fridge-upper.seam',
+      'fixture',
+      'charcoal',
+      fridgeX + k.depth - 4,
+      fridgeY + k.fridge,
+      8,
+      8,
+      k.height,
+      upperH,
+    )
+    for (const [idx, zOff] of [28, 54].entries()) {
+      if (upperH > zOff + 14)
+        box(
+          'fridge-upper.vent' + idx,
+          'fixture',
+          'charcoal',
+          fridgeX + k.depth - 4,
+          upperNiche.y,
+          8,
+          upperNiche.d - 80,
+          k.height + zOff,
+          10,
+        )
+    }
+  }
   for (const [id, kind, x, y, x2, y2, h0] of schema.fixed as [
     string,
     string,
@@ -466,71 +965,157 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
     number,
   ][]) {
     let r = bounds(x, y, x2, y2, x >= 9100)
-    const h = h0 === 2300 ? H : h0
-    if (id === 'storage-core') r = span(X(950) + 12, Y(3250), o + bed.entryWall, u - i)
+    const baseH = h0 === 2300 ? H : h0
+    if (id === 'storage-core') r = span(X(950) + 12, Y(3250), o + bed.entryWall, u + i / 2)
     if (id === 'counter-e') r = span(counterCorner, o, l - Math.max(i, o), counterBottom - 600)
     if (id === 'counter-n') r = span(X(5700) + i, o + 10, counterCorner, o + 625)
     if (id === 'counter-s')
       r = span(counterRight - k.peninsula, counterBottom - 600, counterRight, counterBottom)
-    if (id === 'dress-storage') r = span(storageLeft, suiteY(2750) + i, storageRight, suiteTop - 20)
-    solid.push({ ...r, id })
+    if (id === 'dress-storage') r = span(storageRight - 500, suiteY(2750) + i, storageRight, u - i)
+    const edit = builtIns[id]
+    const hidden = !!edit?.hidden
+    const w = Math.max(80, edit?.w ?? r.w)
+    const d = Math.max(80, edit?.d ?? r.d)
+    const h = Math.max(50, edit?.h ?? (id === 'dress-storage' ? 1950 : baseH))
+    const a = (edit?.a ?? 0) * sign
+    const resolved = rect(r.x + (edit?.dx ?? 0) * sign, r.y + (edit?.dy ?? 0), w, d, a)
+    const defaultColor =
+      id === 'dress-storage'
+        ? '#ffffff'
+        : kind === 'shaft'
+          ? '#f7f5ef'
+          : kind === 'tub' || kind === 'basin' || kind.startsWith('wc')
+            ? '#fffefc'
+            : '#817c72'
+    builtInList.push({
+      ...resolved,
+      id,
+      kind: 'fixture',
+      name: edit?.name || fixtureNames[id],
+      h,
+      baseX: r.x,
+      baseY: r.y,
+      baseW: r.w,
+      baseD: r.d,
+      baseH: id === 'dress-storage' ? 1950 : baseH,
+      defaultColor,
+      color: edit?.color ?? defaultColor,
+      hidden,
+      edited: !!edit,
+    })
+    if (hidden) continue
+    solid.push({ ...resolved, id, h })
     const add = (
       key: string,
       mat: string,
       dx: number,
       dy: number,
-      w: number,
-      d: number,
+      pw: number,
+      pd: number,
       z: number,
-      h: number,
+      ph: number,
       shape = 'box',
-    ) => box(id + '.' + key, 'fixture', mat, r.x + dx, r.y + dy, w, d, z, h, 0, shape)
-    const { w, d } = r
+      customColor?: string,
+    ) => {
+      const pt = offset(resolved, resolved.a, dx, dy)
+      const color =
+        customColor ??
+        (edit?.color && !['hardware', 'steel', 'charcoal', 'pale'].includes(mat) ? edit.color : undefined)
+      box(id + '.' + key, 'fixture', mat, pt.x, pt.y, pw, pd, z, ph, resolved.a, shape, id, color)
+    }
     if (kind === 'counter') {
-      add('plinth', 'charcoal', 0, 0, w - 65, d - 65, 0, 100)
-      add('cabinet', 'cabinet', 0, 0, w - 12, d - 12, 100, h - 140)
-      add('slab', 'stone', 0, 0, w, d, h - 40, 40)
+      const plinthH = h >= 240 ? 100 : Math.round(h * 0.15)
+      const slabH = h >= 120 ? 40 : Math.round(h * 0.25)
+      add('plinth', 'charcoal', 0, 0, Math.max(20, w - 65), Math.max(20, d - 65), 0, plinthH)
+      add(
+        'cabinet',
+        'cabinet',
+        0,
+        0,
+        Math.max(20, w - 12),
+        Math.max(20, d - 12),
+        plinthH,
+        Math.max(10, h - plinthH - slabH),
+      )
+      add('slab', 'stone', 0, 0, w, d, Math.max(0, h - slabH), slabH)
       const vert = id === 'counter-e',
-        n = Math.round((vert ? d : w) / 535)
+        n = Math.max(1, Math.round((vert ? d : w) / 535))
       for (let i = 0; i < n; i++)
         add(
           'front' + i,
           'cabinet',
           vert ? -w / 2 + 6 : w * ((i + 0.5) / n - 0.5),
           vert ? d * ((i + 0.5) / n - 0.5) : d / 2 - 6,
-          vert ? 20 : w / n - 7,
-          vert ? d / n - 7 : 20,
-          106,
-          h - 158,
+          vert ? Math.min(20, w / 4) : Math.max(12, w / n - 7),
+          vert ? Math.max(12, d / n - 7) : Math.min(20, d / 4),
+          plinthH + 6,
+          Math.max(8, h - plinthH - slabH - 18),
         )
       if (id === 'counter-n') {
-        add('sink', 'hardware', 0, 30, 770, 442, h, 10)
-        add('bowl', 'steel', 0, 30, 704, 392, h + 10, 8)
-        add('drain', 'charcoal', 0, 65, 65, 65, h + 18, 4, 'round')
-        add('tap', 'hardware', 0, -228, 35, 35, h, 282, 'round')
-        add('spout', 'hardware', 0, -137, 35, 205, h + 248, 35)
+        const sw = Math.min(770, w * 0.8),
+          sd = Math.min(442, d * 0.72)
+        add('sink', 'hardware', 0, Math.min(30, d * 0.05), sw, sd, h, 10)
+        add('bowl', 'steel', 0, Math.min(30, d * 0.05), Math.max(20, sw - 66), Math.max(20, sd - 50), h + 10, 8)
+        add('drain', 'charcoal', 0, Math.min(65, d * 0.12), Math.min(65, sw * 0.2), Math.min(65, sd * 0.2), h + 18, 4, 'round')
+        add('tap', 'hardware', 0, -Math.min(228, d * 0.37), 35, 35, h, 282, 'round')
+        add('spout', 'hardware', 0, -Math.min(137, d * 0.22), 35, Math.min(205, d * 0.35), h + 248, 35)
       } else if (vert) {
-        add('range', 'charcoal', -10, 0, 442, 590, h, 10)
+        const rw = Math.min(442, w * 0.72),
+          rd = Math.min(590, d * 0.7)
+        add('range', 'charcoal', -Math.min(10, w * 0.02), 0, rw, rd, h, 10)
         for (let i = 0; i < 3; i++)
-          add('ring' + i, 'steel', i === 0 ? -75 : 68, (i - 1) * 177, 146, 146, h + 10, 6, 'round')
+          add(
+            'ring' + i,
+            'steel',
+            i === 0 ? -Math.min(75, rw * 0.17) : Math.min(68, rw * 0.15),
+            (i - 1) * Math.min(177, rd * 0.3),
+            Math.min(146, rw * 0.33),
+            Math.min(146, rd * 0.25),
+            h + 10,
+            6,
+            'round',
+          )
       }
     } else if (kind === 'tub' || kind === 'basin') {
-      add('base', 'china', 0, 0, w - 26, d - 26, 0, h - 100)
-      add('recess', 'pale', 0, 0, w - 65, d - 65, h - 100, 36)
+      const rimH = Math.min(100, h * 0.4),
+        sideT = Math.min(60, w * 0.25),
+        endT = Math.min(60, d * 0.25)
+      add('base', 'china', 0, 0, Math.max(20, w - 26), Math.max(20, d - 26), 0, Math.max(10, h - rimH))
+      add(
+        'recess',
+        'pale',
+        0,
+        0,
+        Math.max(16, w - sideT * 1.1),
+        Math.max(16, d - endT * 1.1),
+        Math.max(0, h - rimH),
+        Math.min(36, rimH * 0.5),
+      )
       for (const i of [-1, 1]) {
-        add('side' + i, 'china', (w / 2 - 30) * i, 0, 60, d, h - 100, 100)
-        add('end' + i, 'china', 0, (d / 2 - 30) * i, w - 120, 60, h - 100, 100)
+        add('side' + i, 'china', (w / 2 - sideT / 2) * i, 0, sideT, d, Math.max(0, h - rimH), rimH)
+        add(
+          'end' + i,
+          'china',
+          0,
+          (d / 2 - endT / 2) * i,
+          Math.max(10, w - sideT * 2),
+          endT,
+          Math.max(0, h - rimH),
+          rimH,
+        )
       }
-      add('tap', 'hardware', 0, -d / 2 + 38, 42, 84, h, 125)
+      add('tap', 'hardware', 0, -d / 2 + Math.min(38, d * 0.2), Math.min(42, w * 0.2), Math.min(84, d * 0.25), h, 125)
     } else if (kind.startsWith('wc')) {
       const side = kind === 'wcSide'
+      const tankT = Math.min(160, (side ? w : d) * 0.35)
+      const seatOffset = Math.min(62, (side ? w : d) * 0.14)
       add(
         'seat',
         'china',
-        side ? 62 : 0,
-        side ? 0 : 62,
-        side ? w - 125 : w,
-        side ? d : d - 125,
+        side ? seatOffset : 0,
+        side ? 0 : seatOffset,
+        side ? Math.max(40, w - tankT * 0.78) : w,
+        side ? d : Math.max(40, d - tankT * 0.78),
         0,
         h,
         'round',
@@ -538,10 +1123,10 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       add(
         'lid',
         'china',
-        side ? 62 : 0,
-        side ? 0 : 62,
-        side ? w - 120 : w + 6,
-        side ? d + 6 : d - 120,
+        side ? seatOffset : 0,
+        side ? 0 : seatOffset,
+        side ? Math.max(40, w - tankT * 0.75) : w + 6,
+        side ? d + 6 : Math.max(40, d - tankT * 0.75),
         h + 6,
         32,
         'round',
@@ -549,13 +1134,166 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       add(
         'tank',
         'china',
-        side ? -w / 2 + 80 : 0,
-        side ? 0 : -d / 2 + 80,
-        side ? 160 : w,
-        side ? d : 160,
+        side ? -w / 2 + tankT / 2 : 0,
+        side ? 0 : -d / 2 + tankT / 2,
+        side ? tankT : w,
+        side ? d : tankT,
         0,
-        740,
+        Math.max(h, 740),
       )
+    } else if (id === 'dress-storage') {
+      const deskH = Math.min(750, Math.round(h * 0.45))
+      const sideT = Math.min(44, d * 0.15)
+      const topT = Math.min(32, deskH)
+      for (const s of [-1, 1])
+        add(
+          'side' + s,
+          'frame',
+          0,
+          s * (d / 2 - sideT / 2),
+          Math.max(20, w - 20),
+          sideT,
+          0,
+          Math.max(10, deskH - topT),
+        )
+      add(
+        'back',
+        'frame',
+        w / 2 - Math.min(14, w * 0.08),
+        0,
+        Math.min(28, w * 0.14),
+        Math.max(20, d - sideT * 2),
+        0,
+        Math.max(10, deskH - topT),
+      )
+      add('top', 'china', 0, 0, w, d, Math.max(0, deskH - topT), topT)
+      for (const [idx, s] of [-1, 1].entries()) {
+        add(
+          'drawer' + idx,
+          'frame',
+          -w / 2 + Math.min(24, w * 0.1),
+          s * (d * 0.24),
+          Math.min(48, w * 0.2),
+          Math.max(16, d * 0.44),
+          Math.max(0, deskH - 165),
+          Math.min(130, Math.max(20, deskH - 40)),
+        )
+        add(
+          'handle' + idx,
+          'hardware',
+          -w / 2 + 4,
+          s * (d * 0.24),
+          10,
+          Math.min(90, d * 0.18),
+          Math.max(10, deskH - 105),
+          12,
+        )
+      }
+      if (h > deskH + 140) {
+        add(
+          'mirrorFrame',
+          'frame',
+          w / 2 - Math.min(22, w * 0.1),
+          0,
+          Math.min(36, w * 0.16),
+          Math.max(20, d * 0.86),
+          deskH + 70,
+          h - deskH - 70,
+        )
+        if (h > deskH + 200)
+          add(
+            'mirror',
+            'pale',
+            w / 2 - Math.min(42, w * 0.18),
+            0,
+            10,
+            Math.max(16, d * 0.78),
+            deskH + 105,
+            h - deskH - 140,
+          )
+      }
+    } else if (id === 'storage-core') {
+      const bodyZ = Math.min(140, Math.round(h * 0.12))
+      add('plinth', 'charcoal', 0, -24, Math.max(40, w - 50), Math.max(40, d - 90), 0, bodyZ)
+      add('back', 'frame', 0, -d / 2 + 12, w, 24, bodyZ, Math.max(20, h - bodyZ), 'box', '#f3efe7')
+      for (const s of [-1, 1])
+        add(
+          'side' + s,
+          'frame',
+          s * (w / 2 - 12),
+          0,
+          24,
+          Math.max(40, d - 12),
+          bodyZ,
+          Math.max(20, h - bodyZ),
+          'box',
+          '#ebe5da',
+        )
+      const shelfZs = [bodyZ + 10, 430, 710, 990, 1270, 1558].filter((z) => z + 26 < h)
+      const shelfW = Math.max(40, w - 48)
+      const shelfD = Math.max(40, d - 34)
+      for (const [si, sz] of shelfZs.entries())
+        add('shelf' + si, 'oak', 0, -4, shelfW, shelfD, sz, 22, 'box', '#dfcfb8')
+      const shoeRows: [number, [string, string, number][]][] = [
+        [
+          bodyZ + 32,
+          [
+            ['#f8f9fa', '#e2d6c3', 48],
+            ['#26292e', '#1c1e22', 82],
+          ],
+        ],
+        [
+          452,
+          [
+            ['#6b4226', '#2a1d14', 44],
+            ['#d6c4ac', '#4b3f35', 40],
+          ],
+        ],
+        [
+          732,
+          [
+            ['#294374', '#ffffff', 50],
+            ['#b3543a', '#f2eee6', 46],
+          ],
+        ],
+        [
+          1012,
+          [
+            ['#3a3f47', '#f2f2f2', 48],
+            ['#ceb99c', '#5a4e42', 38],
+          ],
+        ],
+      ]
+      for (const [ri, [rz, pairs]] of shoeRows.entries()) {
+        if (rz + 130 >= h) continue
+        for (const [pi, [upperCol, soleCol, ankleH]] of pairs.entries()) {
+          const pairCx = (pi === 0 ? -1 : 1) * Math.min(200, w * 0.23)
+          for (const foot of [-1, 1]) {
+            const sx = pairCx + foot * Math.min(54, w * 0.068)
+            const key = `shoe${ri}_${pi}_${foot > 0 ? 'r' : 'l'}`
+            add(key + '.sole', 'cabinet', sx, 16, 82, 235, rz, 16, 'box', soleCol)
+            add(key + '.vamp', 'cabinet', sx, 20, 76, 215, rz + 16, 42, 'box', upperCol)
+            add(key + '.heel', 'cabinet', sx, -38, 72, 100, rz + 16, ankleH, 'box', upperCol)
+          }
+        }
+      }
+      if (h > 1650) {
+        for (const s of [-1, 1]) {
+          add(
+            'upperDoor' + s,
+            'frame',
+            s * (w / 4 - 2),
+            d / 2 - 12,
+            Math.max(20, w / 2 - 20),
+            20,
+            1580,
+            h - 1580,
+            'box',
+            '#f7f5f0',
+          )
+          add('upperHandle' + s, 'hardware', s * 28, d / 2 - 2, 10, 12, 1640, 110)
+        }
+      }
     } else add('core', kind === 'shaft' ? 'wall' : 'cabinet', 0, 0, w, d, 0, h)
   }
   const w = l + c.master
@@ -615,7 +1353,7 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
   dim(main, '욕실 쪽 벽', suiteLeft, suiteTop + 310, bathRight, suiteTop + 310)
   dim(main, '욕실 벽 끝 구간', bathRight - suite.bathEnd, suiteTop - 200, bathRight, suiteTop - 200)
   dim(main, '드레스룸 입구', dressingLeft, suiteTop + 100, dressingRight, suiteTop + 100)
-  dim(main, '붙박이장', storageLeft, suiteTop - 170, storageRight, suiteTop - 170)
+  dim(main, '안방 · 드레스룸 벽', storageLeft, suiteTop - 170, storageRight, suiteTop - 170)
   dim(cook, '냉장고장 깊이', fridgeX, suiteTop + 150, fridgeX + k.depth, suiteTop + 150)
   dim(cook, '냉장고 구간', fridgeX + 400, fridgeY, fridgeX + 400, fridgeY + k.fridge)
   dim(cook, '옆 구간', fridgeX + 400, fridgeY + k.fridge, fridgeX + 400, suiteTop)
@@ -627,10 +1365,11 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
   if (mirrored) {
     // Reflect physical coordinates once, before rendering, picking or testing clearance.
     // Rectangles rotate around their local centre. Sweep angles are absolute rays.
-    for (const obj of [...parts, ...rooms, ...solid]) {
+    for (const obj of [...parts, ...rooms, ...solid, ...builtInList]) {
       obj.x = w - obj.x
       obj.a = obj.a === 0 ? 0 : -obj.a
     }
+    for (const b of builtInList) b.baseX = w - b.baseX
     for (const d of dimensions) {
       d.p.x = w - d.p.x
       d.q.x = w - d.q.x
@@ -640,7 +1379,21 @@ export function build(c: Config = defaults, widths: DoorWidths = {}, mirrored = 
       hinge.start = 180 - hinge.start
       hinge.end = 180 - hinge.end
     }
+    bayCover.x = w - bayCover.x
   }
-  return { parts, rooms, solid, doors, widths, mirrored, config: c, w, d: balconyAxis, dimensions }
+  return {
+    parts,
+    rooms,
+    solid,
+    doors,
+    widths,
+    mirrored,
+    config: c,
+    w,
+    d: balconyAxis,
+    dimensions,
+    builtIns: builtInList,
+    bayCover,
+  }
 }
 export type House = ReturnType<typeof build>

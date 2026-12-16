@@ -1,5 +1,6 @@
 import {
   corners,
+  fixtureNames,
   offset,
   rad,
   rect,
@@ -8,7 +9,7 @@ import {
   type Point,
   type Swing,
 } from './architecture.ts'
-import type { Item } from './project.ts'
+import { isFridge, itemZ, type Item } from './project.ts'
 const dot = (p: Point, q: Point) => p.x * q.x + p.y * q.y
 const axis = (a: number) => ({ x: Math.cos(rad(a)), y: Math.sin(rad(a)) })
 export function inside(p: Point, b: Rect) {
@@ -86,33 +87,53 @@ export function fridgeDoors(f: Item) {
 }
 const obstructed = (f: Item, b: Rect) =>
   f.open > 0 &&
-  (f.kind === 'fridge' ? fridgeDoors(f).some((s) => sweep(b, s)) : intersects(opening(f), b))
+  (isFridge(f.kind) ? fridgeDoors(f).some((s) => sweep(b, s)) : intersects(opening(f), b))
 export const atFloor = (p: Point, home: House) => home.rooms.some((r) => inside(p, r))
+const zOverlap = (z1: number, h1: number, z2: number, h2: number) =>
+  z1 < z2 + h2 - 0.5 && z2 < z1 + h1 - 0.5
+export function supportHeight(f: Item, items: Item[], home: House) {
+  let top = 0
+  for (const b of home.solid) {
+    if (b.h !== undefined && b.h < home.config.height && intersects(f, b) && b.h + f.h <= home.config.height)
+      top = Math.max(top, Math.round(b.h))
+  }
+  for (const x of items) {
+    if (x.id === f.id || x.kind === 'rug') continue
+    const t = Math.round(itemZ(x) + x.h)
+    if (intersects(f, x) && t > 0 && t + f.h <= home.config.height) top = Math.max(top, t)
+  }
+  return top
+}
 export function inspect(f: Item, items: Item[], home: House) {
   const issues = new Set<string>()
+  const fz = itemZ(f)
+  const topZ = fz + f.h + f.top
   const other = items.filter((x) => x.id !== f.id && x.kind !== 'rug' && f.kind !== 'rug')
-  const blocks = [...home.solid, ...other]
+  const solidBlocks = home.solid.filter((b) => zOverlap(fz, f.h, 0, b.h ?? home.config.height))
+  const otherBlocks = other.filter((b) => zOverlap(fz, f.h, itemZ(b), b.h))
+  const blocks = [...solidBlocks, ...otherBlocks]
   if (![...corners(f), f].every((p) => atFloor(p, home))) issues.add('집 경계를 벗어났어요')
-  if (f.h + f.top > home.config.height) issues.add('천장 높이 부족')
+  if (topZ > home.config.height) issues.add('천장 높이 부족')
   const fridgeHead = home.parts.find((p) => p.id === 'bath-e.fridge-head')!
-  if (intersects(f, fridgeHead) && f.h + f.top > fridgeHead.z) issues.add('냉장고장 높이 부족')
-  if (home.solid.some((b) => intersects(f, b))) issues.add('벽 또는 고정 설비와 겹침')
-  if (f.kind !== 'rug' && home.doors.some((s) => sweep(f, s))) issues.add('출입문 열림 간섭')
+  if (intersects(f, fridgeHead) && topZ > fridgeHead.z) issues.add('냉장고장 높이 부족')
+  if (solidBlocks.some((b) => intersects(f, b))) issues.add('벽 또는 고정 설비와 겹침')
+  if (f.kind !== 'rug' && fz < home.config.doorTop && home.doors.some((s) => sweep(f, s)))
+    issues.add('출입문 열림 간섭')
   if (
     f.kind !== 'rug' &&
     home.parts.some(
-      (p) => p.role === 'header' && p !== fridgeHead && intersects(f, p) && p.z < f.h + f.top,
+      (p) => p.role === 'header' && p !== fridgeHead && intersects(f, p) && p.z < topZ,
     )
   )
     issues.add('개구부 높이 부족')
-  for (const b of other) {
+  for (const b of otherBlocks) {
     if (intersects(f, b)) issues.add(b.name + '와 겹침')
     else if (intersects(envelope(b), f) || obstructed(b, f)) issues.add(b.name + ' 사용 공간 부족')
   }
   if ((f.side || f.back || f.front) && blocks.some((b) => intersects(envelope(f), b)))
     issues.add('설치 여유 부족')
   if (blocks.some((b) => obstructed(f, b)))
-    issues.add(f.kind === 'fridge' ? '냉장고 문 열림 간섭' : '앞쪽 개폐 공간 부족')
+    issues.add(isFridge(f.kind) ? '냉장고 문 열림 간섭' : '앞쪽 개폐 공간 부족')
   const gaps = [180, 0, 270, 90].map((a) =>
     Math.round(Math.min(...blocks.map((b) => gap(f, b, f.a + a)))),
   )
@@ -144,4 +165,31 @@ export function walkable(p: Point, home: House, items: Item[]) {
     !home.solid.some((b) => intersects(r, b)) &&
     !items.some((b) => b.kind !== 'rug' && intersects(r, b))
   )
+}
+// First-person camera walks freely past placed furniture & fixtures; only outer/room walls block it.
+export function walkableCamera(p: Point, home: House) {
+  const r = rect(p.x, p.y, 220, 220)
+  return (
+    corners(r).every((v) => atFloor(v, home)) &&
+    !home.solid.some((b) => !(b.id in fixtureNames) && intersects(r, b))
+  )
+}
+export function calcDrumDoorMaxAngle(f: Item, home: House, items: Item[]) {
+  const fz = itemZ(f)
+  const L = Math.round(f.w * 0.72)
+  const hinge = offset(f, f.a, -L / 2, f.d / 2)
+  const solidBlocks = home.solid.filter((b) => zOverlap(fz, f.h, 0, b.h ?? home.config.height))
+  const otherBlocks = items.filter(
+    (b) => b.id !== f.id && b.kind !== 'rug' && zOverlap(fz, f.h, itemZ(b), b.h),
+  )
+  const obstacles = [...solidBlocks, ...otherBlocks]
+  let maxDeg = 15
+  for (let deg = 15; deg <= 120; deg++) {
+    const rayAngle = f.a + deg
+    const mid = offset(hinge, rayAngle, L / 2, 0)
+    const leaf = rect(mid.x, mid.y, L, 44, rayAngle)
+    if (obstacles.some((b) => intersects(leaf, b))) break
+    maxDeg = deg
+  }
+  return maxDeg
 }

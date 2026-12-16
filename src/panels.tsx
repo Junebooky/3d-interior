@@ -24,6 +24,8 @@ import {
   PanelLeftClose,
   SquareDashed,
   Box,
+  Columns2,
+  Speaker,
 } from 'lucide-react'
 import {
   chains,
@@ -32,13 +34,30 @@ import {
   defaults,
   limits,
   doorNames,
+  type BuiltIn,
+  type BuiltInEdit,
+  type BuiltInMode,
   type DoorWidths,
   type Config,
   type House,
 } from './architecture.ts'
-import { inspect, inside } from './checks.ts'
-import { catalog, validUrl, type Item, type Kind } from './project.ts'
+import { inspect, inside, supportHeight } from './checks.ts'
+import {
+  catalog,
+  hasInteractiveModel,
+  hasLampLight,
+  hasLiftTop,
+  hasSpeakerAudio,
+  hasWardrobeDoors,
+  hasWasherDoors,
+  isFridge,
+  itemZ,
+  validUrl,
+  type Item,
+  type Kind,
+} from './project.ts'
 import { readModel, dispose } from './geometry.ts'
+import { HomeIcon } from './home-icons.tsx'
 export function Field({
   label,
   value,
@@ -114,27 +133,73 @@ export function Swatch({ name, value, set }: { name: string; value: string; set:
     </label>
   )
 }
-const icons = [
-  Sofa,
-  BedDouble,
-  Refrigerator,
-  Table2,
-  Armchair,
-  PanelsTopLeft,
-  Monitor,
-  Tv,
-  WashingMachine,
-  AirVent,
-  DoorClosed,
-  Archive,
-  RectangleHorizontal,
-  Lamp,
-  PanelLeftClose,
-  SquareDashed,
-  Box,
-]
+const iconMap: Record<Kind, typeof Box> = {
+  sofa: Sofa,
+  bed: BedDouble,
+  fridge: Refrigerator,
+  dining: Table2,
+  chair: Armchair,
+  desk: PanelsTopLeft,
+  tv: Monitor,
+  tvstand: Tv,
+  washer: WashingMachine,
+  dryer: AirVent,
+  closet: DoorClosed,
+  drawers: Archive,
+  table: RectangleHorizontal,
+  lamp: Lamp,
+  curtain: PanelLeftClose,
+  rug: SquareDashed,
+  custom: Box,
+  homeWardrobe1: DoorClosed,
+  homeWardrobe2: Columns2,
+  homeSofa: Sofa,
+  homeFridge: Refrigerator,
+  homeRecycleBin: Trash2,
+  homeBed: BedDouble,
+  homeGamingDesk: PanelsTopLeft,
+  homeGamingMonitor: Monitor,
+  homeWasherTower: WashingMachine,
+  homeAirPurifier: AirVent,
+  homeDishwasher: Archive,
+  homeTv: Tv,
+  homeTvStand: PanelsTopLeft,
+  homeSpeaker: Speaker,
+  homeShelf: Archive,
+  homeMiniFridge: Refrigerator,
+  homeLiftTable: RectangleHorizontal,
+  homeUmbrellaStand: Box,
+  homeFloorLamp: Lamp,
+}
 export function Library({ add }: { add: (k: Kind) => void }) {
   const [query, search] = useState('')
+  const matched = catalog.filter(([, name]) => name.includes(query))
+  const homeItems = matched.filter(([k]) => k.startsWith('home'))
+  const baseItems = matched.filter(([k]) => !k.startsWith('home'))
+  const renderGrid = (list: typeof matched, className: string) => (
+    <div className={className}>
+      {list.map(([k, name, w, d]) => {
+        const Icon = iconMap[k]
+        return (
+          <button
+            key={k}
+            draggable
+            onDragStart={(e) => {
+              e.dataTransfer.setData('text/plain', k)
+              e.dataTransfer.effectAllowed = 'copy'
+            }}
+            onClick={() => add(k)}
+          >
+            {k.startsWith('home') ? <HomeIcon kind={k} /> : <Icon size={28} strokeWidth={1.45} />}
+            <b>{name}</b>
+            <small>
+              {w} × {d}
+            </small>
+          </button>
+        )
+      })}
+    </div>
+  )
   return (
     <>
       <p>눌러서 추가하거나 원하는 곳에 끌어 놓으세요.</p>
@@ -144,28 +209,18 @@ export function Library({ add }: { add: (k: Kind) => void }) {
         value={query}
         onChange={(e) => search(e.target.value)}
       />
-      <div className="catalog">
-        {catalog.map(([k, name, w, d], i) => {
-          const Icon = icons[i]
-          return !name.includes(query) ? null : (
-            <button
-              key={k}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData('text/plain', k)
-                e.dataTransfer.effectAllowed = 'copy'
-              }}
-              onClick={() => add(k)}
-            >
-              <Icon size={28} strokeWidth={1.45} />
-              <b>{name}</b>
-              <small>
-                {w} × {d}
-              </small>
-            </button>
-          )
-        })}
-      </div>
+      {homeItems.length > 0 && (
+        <>
+          <h3 className="catalogTitle">우리집 가구</h3>
+          {renderGrid(homeItems, 'home-catalog')}
+        </>
+      )}
+      {baseItems.length > 0 && (
+        <>
+          {homeItems.length > 0 && <h3 className="catalogTitle">기본 가구</h3>}
+          {renderGrid(baseItems, 'catalog')}
+        </>
+      )}
     </>
   )
 }
@@ -360,6 +415,8 @@ export function Detail({
   copy,
   remove,
   alert,
+  fridgeOpen,
+  toggleFridge,
 }: {
   f: Item
   items: Item[]
@@ -368,6 +425,8 @@ export function Detail({
   copy: () => void
   remove: () => void
   alert: (m: string) => void
+  fridgeOpen?: boolean
+  toggleFridge?: () => void
 }) {
   const { issues, gaps } = inspect(f, items, house)
   const center = () => {
@@ -421,7 +480,7 @@ export function Detail({
         {issues.length ? <TriangleAlert /> : <Check />}
         <div>{issues.length ? issues.map((x) => <div key={x}>{x}</div>) : '모델상 간섭 없음'}</div>
       </div>
-      {f.kind === 'fridge' && (
+      {isFridge(f.kind) && (
         <div className="dimensionList">
           <b>냉장고장과 제품 비교 · mm</b>
           <p>
@@ -461,6 +520,49 @@ export function Detail({
         -30000,
         30000,
       )}
+      {f.kind !== 'rug' && (() => {
+        const z = itemZ(f)
+        const maxZ = Math.max(0, house.config.height - f.h)
+        const supportZ = supportHeight(f, items, house)
+        return (
+          <div className="elevatePanel">
+            <Field
+              label="바닥 거리"
+              value={z}
+              min={0}
+              max={maxZ}
+              onChange={(v) => update({ z: Math.round(v) || undefined })}
+            />
+            <div className="actions">
+              <button
+                type="button"
+                disabled={z <= 0}
+                onClick={() => update({ z: Math.max(0, z - 100) || undefined })}
+              >
+                -100
+              </button>
+              <button
+                type="button"
+                disabled={z >= maxZ}
+                onClick={() => update({ z: Math.min(maxZ, z + 100) || undefined })}
+              >
+                +100
+              </button>
+              {supportZ > 0 && z !== supportZ ? (
+                <button type="button" onClick={() => update({ z: supportZ })}>
+                  위에 올리기 ({supportZ})
+                </button>
+              ) : (
+                z > 0 && (
+                  <button type="button" onClick={() => update({ z: undefined })}>
+                    바닥 (0)
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )
+      })()}
       <div className="actions">
         <button onClick={() => update({ a: (f.a + 90) % 360 })}>
           <RotateCw />
@@ -475,6 +577,33 @@ export function Detail({
           삭제
         </button>
       </div>
+      {hasInteractiveModel(f.kind) && toggleFridge && (
+        <button className="wide" onClick={toggleFridge}>
+          {hasLiftTop(f.kind)
+            ? fridgeOpen
+              ? '상판 내리기'
+              : '상판 올리기'
+            : hasLampLight(f.kind)
+              ? fridgeOpen
+                ? '간접조명 끄기'
+                : '간접조명 켜기'
+              : hasSpeakerAudio(f.kind)
+                ? fridgeOpen
+                  ? '음악 정지'
+                  : '음악 재생'
+                : hasWardrobeDoors(f.kind)
+                ? fridgeOpen
+                  ? '옷장 문 닫기'
+                  : '옷장 문 열기'
+                : hasWasherDoors(f.kind)
+                  ? fridgeOpen
+                    ? '세탁기·건조기 문 닫기'
+                    : '세탁기·건조기 문 열기'
+                  : fridgeOpen
+                    ? '냉장고 문 닫기'
+                    : '냉장고 문 열기'}
+        </button>
+      )}
       <section>
         <h3>방향별 여유 · mm</h3>
         <div className="gaps">
@@ -502,14 +631,14 @@ export function Detail({
             ['back', '뒤쪽'],
             ['front', '앞쪽'],
             ['top', '위쪽'],
-            ['open', f.kind === 'fridge' ? '양문 반경' : '개폐 깊이'],
+            ['open', isFridge(f.kind) ? '양문 반경' : '개폐 깊이'],
           ],
           0,
           10000,
         )}
         <p>
           0은 검사할 여유를 지정하지 않은 값이에요.{' '}
-          {f.kind === 'fridge' ? '양문이 각각 90° 열리는 것으로 계산해요. ' : ''}제품 설명서의 필요
+          {isFridge(f.kind) ? '양문이 각각 90° 열리는 것으로 계산해요. ' : ''}제품 설명서의 필요
           공간을 입력하세요.
         </p>
       </section>
@@ -517,7 +646,7 @@ export function Detail({
         <h3>마감</h3>
         <Swatch name="색상" value={f.color} set={(color) => update({ color })} />
         <div className="actions">
-          {['패브릭', '우드', '금속'].map((material) => (
+          {['패브릭', '가죽', '우드', '금속'].map((material) => (
             <button
               key={material}
               className={f.material === material ? 'on' : ''}
@@ -567,6 +696,126 @@ export function Detail({
           치수 안에 맞춰져요. 간섭은 입력한 외곽 치수를 기준으로 확인해요.
         </p>
       </details>
+    </>
+  )
+}
+export function BuiltInDetail({
+  b,
+  house,
+  update,
+  reset,
+}: {
+  b: BuiltIn
+  house: House
+  update: (v: Partial<BuiltInEdit>) => void
+  reset: () => void
+}) {
+  const room = house.rooms.find((r) => inside(b, r))
+  const partition = b.kind === 'partition'
+  return (
+    <>
+      <div className="line">
+        <b>{room?.name ?? '경계'}</b>
+        <small>{partition ? '유리벽 · 가벽' : '기존 설비'} · mm</small>
+      </div>
+      {partition && (
+        <section>
+          <h3>형태</h3>
+          <div className="actions">
+            {(
+              [
+                ['glass', '유리벽'],
+                ['wall', '일반 벽'],
+                ['open', '철거 · 개방'],
+              ] as [BuiltInMode, string][]
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                className={b.mode === m ? 'on' : ''}
+                onClick={() => update({ mode: m, hidden: m === 'open' })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {b.mode === 'open' && <p>현재 철거 · 개방 상태예요. 위 버튼으로 다시 세울 수 있어요.</p>}
+        </section>
+      )}
+      <TextField label="이름" value={b.name} change={(v) => update({ name: v.trim() || b.name })} />
+      {partition ? (
+        <div className="columns three">
+          <Field
+            label="길이"
+            value={Math.round(b.axis === 'h' ? b.w : b.d)}
+            min={200}
+            max={10000}
+            onChange={(v) => update({ w: v })}
+          />
+          <Field
+            label="두께"
+            value={Math.round(b.axis === 'h' ? b.d : b.w)}
+            min={20}
+            max={600}
+            onChange={(v) => update({ d: v })}
+          />
+          <Field
+            label="높이"
+            value={Math.round(b.h)}
+            min={200}
+            max={house.config.height}
+            onChange={(v) => update({ h: v })}
+          />
+        </div>
+      ) : (
+        <div className="columns three">
+          <Field label="가로" value={Math.round(b.w)} min={20} max={20000} onChange={(v) => update({ w: v })} />
+          <Field label="깊이" value={Math.round(b.d)} min={20} max={20000} onChange={(v) => update({ d: v })} />
+          <Field label="높이" value={Math.round(b.h)} min={50} max={20000} onChange={(v) => update({ h: v })} />
+        </div>
+      )}
+      <div className={'columns ' + (partition ? 'two' : 'three')}>
+        <Field
+          label="중심 X"
+          value={Math.round(b.x)}
+          min={-30000}
+          max={30000}
+          onChange={(v) => update({ dx: Math.round(v - b.baseX) })}
+        />
+        <Field
+          label="중심 Y"
+          value={Math.round(b.y)}
+          min={-30000}
+          max={30000}
+          onChange={(v) => update({ dy: Math.round(v - b.baseY) })}
+        />
+        {!partition && (
+          <Field
+            label="회전 °"
+            value={Math.round(b.a)}
+            min={-30000}
+            max={30000}
+            onChange={(v) => update({ a: v })}
+          />
+        )}
+      </div>
+      {!partition && (
+        <div className="actions">
+          <button onClick={() => update({ a: ((Math.round(b.a) + 90) % 360 + 360) % 360 })}>
+            <RotateCw />
+            90°
+          </button>
+          <button className={b.hidden ? 'on' : ''} onClick={() => update({ hidden: !b.hidden })}>
+            {b.hidden ? '다시 표시' : '숨기기'}
+          </button>
+        </div>
+      )}
+      <section>
+        <h3>마감</h3>
+        <Swatch name="색상" value={b.color} set={(color) => update({ color })} />
+      </section>
+      <button className="wide" disabled={!b.edited} onClick={reset}>
+        원래대로
+      </button>
     </>
   )
 }

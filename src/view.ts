@@ -1,17 +1,46 @@
 import * as T from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import {
   distance,
+  doorNames,
   offset,
   corners,
   rad,
+  rect,
   type Point,
   type House,
   type Swing,
   type Part,
 } from './architecture.ts'
-import { inside, envelope, fridgeDoors, inspect, opening, walkable } from './checks.ts'
-import { dispose, furniture, shell, readModel, type Mode } from './geometry.ts'
-import type { Layout } from './project.ts'
+import {
+  calcDrumDoorMaxAngle,
+  inside,
+  intersects,
+  envelope,
+  fridgeDoors,
+  inspect,
+  opening,
+  sweep,
+  walkableCamera,
+} from './checks.ts'
+import {
+  animateSpeakerWaves,
+  applyCover,
+  applyDoor,
+  applyFridgeDoors,
+  createBathDetails,
+  createBayCover,
+  createDoors,
+  createInteriorLights,
+  dispose,
+  furniture,
+  shell,
+  readModel,
+  type DoorRig,
+  type Mode,
+} from './geometry.ts'
+import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, itemZ, type Layout } from './project.ts'
+import { ResidentSim } from './residents.ts'
 export type ViewState = {
   house: House
   layout: Layout
@@ -20,9 +49,11 @@ export type ViewState = {
   lid: boolean
   labels: boolean
   selected: string
+  selectedBuiltIn: string
   dimensionGroup: string
   measuring: boolean
   points: Point[]
+  residents?: { woman: boolean; man: boolean }
 }
 const cameraPoint = (p: Point, z = 0) => new T.Vector3(p.x / 1000, z / 1000, p.y / 1000)
 const flat = new T.Plane(new T.Vector3(0, 1, 0), 0)
@@ -40,7 +71,23 @@ export class View {
   camera: T.Camera = this.ortho
   state!: ViewState
   house = new T.Group()
+  bathGroup = new T.Group()
+  interiorLightsGroup = new T.Group()
+  envRT: T.WebGLRenderTarget | null = null
+  bayCoverGroup = new T.Group()
+  bayCoverState = { current: 0, target: 0 }
+  doorsGroup = new T.Group()
+  doorRigs = new Map<string, DoorRig>()
+  doorStates = new Map<string, { current: number; target: number }>()
+  fridgeStates = new Map<string, { current: number; target: number; maxRad?: number }>()
+  speakerAudio: HTMLAudioElement | null = null
+  residentsSim = new ResidentSim({
+    setFridgeOpen: (id, open) => this.setFridgeOpen(id, open),
+    setBayCoverOpen: (open) => this.setBayCoverOpen(open),
+  })
+  activeDoor = ''
   models = new Map<string, { group: T.Group; signature: string; ready?: Promise<unknown> }>()
+  lastTick = 0
   observer: ResizeObserver
   target = { x: 0, y: 0 }
   eye = { x: 0, y: 0 }
@@ -58,8 +105,21 @@ export class View {
     this.renderer.domElement.setAttribute('aria-label', '인테리어 편집 화면')
     this.overlay.className = 'overlay'
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    this.renderer.toneMapping = T.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.04
+    this.renderer.outputColorSpace = T.SRGBColorSpace
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFSoftShadowMap
+    this.renderer.xr.enabled = true
+    try {
+      const pmrem = new T.PMREMGenerator(this.renderer)
+      this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
+      pmrem.dispose()
+      this.scene.environment = this.envRT.texture
+      this.scene.environmentIntensity = 0.52
+    } catch {
+      // Fallback gracefully when headless context omits float/PMREM extensions.
+    }
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     Object.assign(this.sun.shadow.camera, {
@@ -72,7 +132,7 @@ export class View {
     })
     this.sun.shadow.bias = -0.00035
     this.sun.shadow.normalBias = 0.018
-    this.scene.add(this.hemi, this.sun, this.sun.target)
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.residentsSim.group)
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(host)
   }
@@ -127,7 +187,7 @@ export class View {
           if (
             Math.abs(pt.x - place.x) < place.w / 2 &&
             Math.abs(pt.y - place.y) < place.d / 2 &&
-            walkable(pt, h, this.state.layout.items)
+            walkableCamera(pt, h)
           ) {
             this.eye = pt
             this.request()
@@ -144,8 +204,19 @@ export class View {
     const prev = this.state
     this.state = next
     const { house: h, layout: l, mode } = next
-    if (!prev || prev.mode !== mode || prev.house !== h || prev.dimensionGroup !== next.dimensionGroup)
+    if (
+      !prev ||
+      prev.mode !== mode ||
+      prev.house.config !== h.config ||
+      prev.house.widths !== h.widths ||
+      prev.house.mirrored !== h.mirrored ||
+      prev.dimensionGroup !== next.dimensionGroup
+    )
       this.reset()
+    this.renderer.clippingPlanes =
+      mode === '3D' && next.cut > 0 && !next.lid
+        ? [new T.Plane(new T.Vector3(0, -1, 0), (next.cut + 2) / 1000)]
+        : []
     if (
       !prev ||
       prev.mode !== mode ||
@@ -154,35 +225,55 @@ export class View {
       prev.layout.style.oak !== l.style.oak ||
       prev.layout.style.ceiling !== l.style.ceiling ||
       prev.layout.style.overrides !== l.style.overrides ||
+      prev.layout.style.wallFinish !== l.style.wallFinish ||
+      prev.layout.style.wallImage !== l.style.wallImage ||
+      prev.layout.style.surfaces !== l.style.surfaces ||
+      prev.layout.style.bath !== l.style.bath ||
+      prev.layout.style.photoreal !== l.style.photoreal ||
       prev.cut !== next.cut ||
       prev.lid !== next.lid
     ) {
       dispose(this.house)
-      this.house = shell(h, l.style, mode, next.cut, next.lid)
+      this.house = shell(h, l.style, mode, next.cut, next.lid, () => this.request())
       this.scene.add(this.house)
+      dispose(this.bathGroup)
+      this.bathGroup = createBathDetails(h, l.style, mode, next.cut, next.lid)
+      this.scene.add(this.bathGroup)
+      dispose(this.interiorLightsGroup)
+      this.interiorLightsGroup = createInteriorLights(h, l.style, mode)
+      this.scene.add(this.interiorLightsGroup)
+      dispose(this.bayCoverGroup)
+      this.bayCoverGroup = createBayCover(h.bayCover, mode)
+      applyCover(this.bayCoverGroup, this.bayCoverState.current)
+      this.scene.add(this.bayCoverGroup)
+      dispose(this.doorsGroup)
+      const builtDoors = createDoors(h, l.style, mode, next.cut, next.lid)
+      this.doorsGroup = builtDoors.group
+      this.doorRigs = builtDoors.rigs
+      for (const [id, rig] of this.doorRigs) {
+        if (!this.doorStates.has(id)) this.doorStates.set(id, { current: 1, target: 1 })
+        applyDoor(rig, this.doorStates.get(id)!.current)
+      }
+      this.scene.add(this.doorsGroup)
     }
-    const st = l.style,
-      theta = rad(st.sun)
-    this.sun.target.position.set(h.w / 2000, 0, h.d / 2000)
-    this.sun.position
-      .copy(this.sun.target.position)
-      .add(new T.Vector3(7 * Math.sin(theta), 14, -7 * Math.cos(theta)))
-    this.sun.color.set(0xffffff).lerp(new T.Color(0xffbe78), st.warm)
-    this.hemi.color.copy(this.sun.color)
-    this.hemi.intensity = (mode === 'walk' ? 2.55 : 1.93) * st.light
-    this.sun.intensity = 1.75 * st.light
-    this.scene.background = mode === 'walk' ? new T.Color(0xe5eff9) : null
+    this.applyLighting()
     for (const [id, m] of this.models)
       if (!l.items.some((f) => f.id === id)) {
         dispose(m.group)
         this.models.delete(id)
+        this.fridgeStates.delete(id)
       }
+    this.syncSpeakerAudio()
     for (const f of l.items) {
       const sig = JSON.stringify([f.kind, f.w, f.d, f.h, f.color, f.material]) + (f.model ?? '')
+      const maxRad = hasWasherDoors(f.kind) ? rad(calcDrumDoorMaxAngle(f, h, l.items)) : undefined
       let m = this.models.get(f.id)
       if (!m || m.signature !== sig) {
         if (m) dispose(m.group)
         const g = furniture(f)
+        const fs = this.fridgeStates.get(f.id)
+        if (fs && maxRad !== undefined) fs.maxRad = maxRad
+        applyFridgeDoors(g, fs?.current ?? 0, maxRad)
         m = { group: g, signature: sig }
         this.models.set(f.id, m)
         this.scene.add(g)
@@ -203,12 +294,28 @@ export class View {
               this.request()
             })
             .catch(() => this.host.dispatchEvent(new Event('badmodel')))
+      } else if (maxRad !== undefined) {
+        const fs = this.fridgeStates.get(f.id)
+        if (fs) {
+          fs.maxRad = maxRad
+          applyFridgeDoors(m.group, fs.current, maxRad)
+        }
       }
-      m.group.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015, f.y / 1000)
+      m.group.position.set(
+        f.x / 1000,
+        f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000,
+        f.y / 1000,
+      )
       m.group.rotation.y = -rad(f.a)
     }
-    if (mode === 'walk' && !walkable(this.eye, h, l.items)) {
+    if (!prev || prev.house !== h || prev.layout.items !== l.items) this.residentsSim.syncEnvironment(h, l.items)
+    this.residentsSim.setActive(next.residents ?? { woman: false, man: false })
+    if (mode === 'walk' && !walkableCamera(this.eye, h)) {
       if (!this.reset()) for (const r of h.rooms) if (this.reset(r.id)) break
+    }
+    if (this.width && this.height) {
+      this.orient()
+      this.positionElevate()
     }
     this.request()
   }
@@ -259,11 +366,12 @@ export class View {
     if (this.state.mode === 'walk') {
       this.yaw += dx * 0.005
       this.pitch = clamp(this.pitch - dy * 0.005, -1.35, 1.35)
-    } else if (pan || this.state.mode === '2D') {
+    } else if (pan) {
       const k = ((this.ortho.right - this.ortho.left) * 1000) / this.width
       const az = this.state.mode === '2D' ? 0 : this.az
-      this.target = offset(this.target, -az, -dx * k, (-dy * k) / (az ? Math.sin(this.el) : 1))
-    } else {
+      const el = this.state.mode === '2D' ? Math.PI / 2 : this.el
+      this.target = offset(this.target, (-az * 180) / Math.PI, -dx * k, (-dy * k) / Math.sin(el))
+    } else if (this.state.mode === '3D') {
       this.az -= dx * 0.006
       this.el = clamp(this.el + dy * 0.005, 0.2, 1.55)
     }
@@ -274,12 +382,146 @@ export class View {
     else this.scale = clamp(this.scale * mult, 0.48, 7)
     this.request()
   }
+  applyLighting() {
+    if (!this.state) return
+    const { house: h, layout: l, mode } = this.state
+    const st = l.style
+    const theta = rad(st.sun)
+    let lampLevel = 0
+    for (const f of l.items) {
+      if (!hasLampLight(f.kind)) continue
+      const fs = this.fridgeStates.get(f.id)
+      if (fs && fs.current > lampLevel) lampLevel = fs.current
+    }
+    lampLevel = clamp(lampLevel, 0, 1)
+    this.sun.target.position.set(h.w / 2000, 0, h.d / 2000)
+    this.sun.position
+      .copy(this.sun.target.position)
+      .add(new T.Vector3(7 * Math.sin(theta), 14, -7 * Math.cos(theta)))
+    const sunCol = new T.Color(0xffffff).lerp(new T.Color(0xffbe78), st.warm)
+    if (lampLevel > 0) sunCol.lerp(new T.Color(0x47546b), lampLevel * 0.78)
+    this.sun.color.copy(sunCol)
+    this.hemi.color.copy(sunCol)
+    this.hemi.intensity = (mode === 'walk' ? 2.15 : 1.75) * st.light * (1 - 0.78 * lampLevel)
+    this.sun.intensity = 1.65 * st.light * (1 - 0.86 * lampLevel)
+    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.52 * (1 - 0.72 * lampLevel)
+    const warmLightCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), st.warm)
+    for (const child of this.interiorLightsGroup.children) {
+      if (child instanceof T.PointLight) {
+        const base = (child.userData.baseIntensity as number | undefined) ?? 1.1
+        child.color.copy(warmLightCol)
+        child.intensity = base * st.light * (1 - 0.8 * lampLevel)
+      }
+    }
+    this.scene.background =
+      mode === 'walk'
+        ? new T.Color(0xe5eff9).lerp(new T.Color(0x181f2c), lampLevel)
+        : lampLevel > 0.01
+          ? new T.Color(0xf2f4f7).lerp(new T.Color(0x141b26), lampLevel * 0.82)
+          : null
+  }
+  async enterVR(): Promise<{ ok: boolean; reason?: string }> {
+    const xr = (navigator as Navigator & { xr?: XRSystem }).xr
+    if (!xr) return { ok: false, reason: '이 브라우저는 WebXR VR을 지원하지 않아요. 360° VR 이미지 저장을 사용해 보세요.' }
+    try {
+      const supported = await xr.isSessionSupported('immersive-vr')
+      if (!supported)
+        return { ok: false, reason: '연결된 VR 헤드셋을 찾지 못했어요. Quest / Vision Pro 브라우저에서 열어주세요.' }
+      const session = await xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor'] })
+      await this.renderer.xr.setSession(session)
+      const xrOrigin = cameraPoint(this.eye, 0)
+      this.renderer.xr.getCamera().position.set(xrOrigin.x, 0, xrOrigin.z)
+      this.renderer.setAnimationLoop(() => {
+        this.residentsSim.update(16)
+        this.renderer.render(this.scene, this.walk)
+      })
+      session.addEventListener('end', () => {
+        this.renderer.setAnimationLoop(null)
+        this.request()
+      })
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message || 'VR 세션을 시작할 수 없어요.' }
+    }
+  }
+  panorama360(): string {
+    if (!this.state) return ''
+    const cubeRT = new T.WebGLCubeRenderTarget(512, {
+      type: T.UnsignedByteType,
+      generateMipmaps: false,
+      minFilter: T.LinearFilter,
+      magFilter: T.LinearFilter,
+    })
+    const cubeCam = new T.CubeCamera(0.03, 60, cubeRT)
+    cubeCam.position.copy(cameraPoint(this.eye, 1550))
+    const prevTarget = this.renderer.getRenderTarget()
+    const prevClip = this.renderer.clippingPlanes
+    this.renderer.clippingPlanes = []
+    cubeCam.update(this.renderer, this.scene)
+    const w = 1536
+    const h = 768
+    const outRT = new T.WebGLRenderTarget(w, h)
+    const quadScene = new T.Scene()
+    const quadCam = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+    const mat = new T.ShaderMaterial({
+      uniforms: { tCube: { value: cubeRT.texture } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform samplerCube tCube;
+        varying vec2 vUv;
+        const float PI = 3.14159265359;
+        void main() {
+          float lon = (vUv.x - 0.5) * 2.0 * PI;
+          float lat = (vUv.y - 0.5) * PI;
+          vec3 dir = vec3(cos(lat) * sin(lon), sin(lat), -cos(lat) * cos(lon));
+          gl_FragColor = textureCube(tCube, dir);
+        }
+      `,
+    })
+    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), mat)
+    quadScene.add(quad)
+    this.renderer.setRenderTarget(outRT)
+    this.renderer.render(quadScene, quadCam)
+    const pixels = new Uint8Array(w * h * 4)
+    this.renderer.readRenderTargetPixels(outRT, 0, 0, w, h, pixels)
+    this.renderer.setRenderTarget(prevTarget)
+    this.renderer.clippingPlanes = prevClip
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')!
+    const img = ctx.createImageData(w, h)
+    for (let y = 0; y < h; y++) {
+      const srcRow = (h - 1 - y) * w * 4
+      const dstRow = y * w * 4
+      img.data.set(pixels.subarray(srcRow, srcRow + w * 4), dstRow)
+    }
+    ctx.putImageData(img, 0, 0)
+    quad.geometry.dispose()
+    mat.dispose()
+    cubeRT.dispose()
+    outRT.dispose()
+    return canvas.toDataURL('image/jpeg', 0.92)
+  }
   step(x: number, y: number) {
+    const h = this.state.house
+    const delta = offset({ x: 0, y: 0 }, (this.yaw * 180) / Math.PI, x * 30, y * 30)
     for (let i = 0; i < 6; i++) {
-      const pt = offset(this.eye, (this.yaw * 180) / Math.PI, x * 30, y * 30)
-      if (walkable(pt, this.state.house, this.state.layout.items)) this.eye = pt
+      const full = { x: this.eye.x + delta.x, y: this.eye.y + delta.y }
+      if (walkableCamera(full, h)) this.eye = full
+      else {
+        const slideX = { x: this.eye.x + delta.x, y: this.eye.y }
+        const slideY = { x: this.eye.x, y: this.eye.y + delta.y }
+        if (walkableCamera(slideX, h)) this.eye = slideX
+        else if (walkableCamera(slideY, h)) this.eye = slideY
+      }
     }
     this.request()
+  }
+  screenRight(): Point {
+    const az = this.state?.mode === '2D' ? 0 : this.az
+    const v = offset({ x: 0, y: 0 }, (-az * 180) / Math.PI, 1, 0)
+    return Math.abs(v.x) >= Math.abs(v.y) ? { x: Math.sign(v.x) || 1, y: 0 } : { x: 0, y: Math.sign(v.y) || 1 }
   }
   ray(x: number, y: number) {
     const node = this.host.getBoundingClientRect(),
@@ -323,8 +565,49 @@ export class View {
     return q
   }
   part(x: number, y: number) {
-    return this.ray(x, y).intersectObjects(this.house.children)[0]?.object.userData.part as
-      Part | undefined
+    return this.ray(x, y).intersectObjects([...this.house.children, ...this.doorsGroup.children])[0]?.object
+      .userData.part as Part | undefined
+  }
+  pickInteractive(x: number, y: number): { kind: 'bayCover' } | { kind: 'door'; id: string } | null {
+    const ray = this.ray(x, y)
+    const hits = ray.intersectObjects([...this.bayCoverGroup.children, ...this.doorsGroup.children], true)
+    const nearestInteractive = hits[0]
+    if (nearestInteractive) {
+      let bestFurn = Infinity
+      for (const { group } of this.models.values()) {
+        const fh = ray
+          .intersectObject(group)
+          .find((o) => !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
+        if (fh && fh.distance < bestFurn) bestFurn = fh.distance
+      }
+      if (nearestInteractive.distance <= bestFurn + 0.005) {
+        const obj = nearestInteractive.object
+        if (obj.userData.bayCover) return { kind: 'bayCover' }
+        const doorId = obj.userData.doorId as string | undefined
+        if (doorId) return { kind: 'door', id: doorId }
+      }
+    }
+    if (this.state.mode === '2D') {
+      const foot = this.ground(x, y)
+      for (const d of this.state.house.doors) {
+        const angle = this.doorAngle(d.id, d)
+        const mid = offset(d, angle, d.r / 2, 0)
+        if (inside(foot, rect(mid.x, mid.y, d.r + 60, 140, angle))) return { kind: 'door', id: d.id }
+      }
+      const c = this.state.house.bayCover
+      if (inside(foot, rect(c.x, c.y, 120, c.width, 0)) && !this.pick(x, y)) return { kind: 'bayCover' }
+    }
+    return null
+  }
+  pickBuiltIn(x: number, y: number) {
+    const hit = this.part(x, y)
+    if (hit?.owner) return hit.owner
+    if (!hit || hit.role === 'floor') {
+      const foot = this.ground(x, y)
+      const match = this.state.house.builtIns.find((b) => !b.hidden && inside(foot, b))
+      if (match) return match.id
+    }
+    return ''
   }
   pick(x: number, y: number) {
     const ray = this.ray(x, y)
@@ -357,24 +640,164 @@ export class View {
         this.render()
       })
   }
+  isBayCoverOpen() {
+    return this.bayCoverState.target > 0.5
+  }
+  setBayCoverOpen(open: boolean) {
+    this.bayCoverState.target = open ? 1 : 0
+    this.lastTick = performance.now()
+    this.request()
+    return open
+  }
+  toggleBayCover() {
+    return this.setBayCoverOpen(!(this.bayCoverState.target > 0.5))
+  }
+  isDoorOpen(id: string) {
+    return (this.doorStates.get(id)?.target ?? 1) > 0.5
+  }
+  doorAngle(id: string, swing?: Swing) {
+    const s = swing ?? this.state.house.doors.find((d) => d.id === id)
+    if (!s) return 0
+    const t = this.doorStates.get(id)?.current ?? 1
+    const eased = t * t * (3 - 2 * t)
+    return s.start + (s.end - s.start) * eased
+  }
+  doorCollisions(id: string) {
+    if (!this.state) return []
+    const s = this.state.house.doors.find((d) => d.id === id)
+    if (!s) return []
+    const angle = this.doorAngle(id, s)
+    const p = offset(s, angle, s.r / 2, 0)
+    const leaf = rect(p.x, p.y, s.r - 12, 38, angle)
+    return this.state.layout.items
+      .filter((f) => f.kind !== 'rug' && (sweep(f, s) || intersects(leaf, f)))
+      .map((f) => f.name)
+  }
+  toggleDoor(id: string) {
+    this.activeDoor = id
+    const prev = this.doorStates.get(id) ?? { current: 1, target: 1 }
+    const next = prev.target > 0.5 ? 0 : 1
+    this.doorStates.set(id, { current: prev.current, target: next })
+    this.lastTick = performance.now()
+    this.request()
+    return {
+      name: (doorNames[id] ?? id) + ' 문',
+      open: next > 0.5,
+      collisions: this.doorCollisions(id),
+    }
+  }
+  isFridgeOpen(id: string) {
+    return (this.fridgeStates.get(id)?.target ?? 0) > 0.5
+  }
+  setFridgeOpen(id: string, open: boolean) {
+    const prev = this.fridgeStates.get(id) ?? { current: 0, target: 0 }
+    const next = open ? 1 : 0
+    const item = this.state?.layout.items.find((f) => f.id === id)
+    const deg =
+      item && hasWasherDoors(item.kind) ? calcDrumDoorMaxAngle(item, this.state.house, this.state.layout.items) : undefined
+    const maxRad = deg !== undefined ? rad(deg) : prev.maxRad
+    this.fridgeStates.set(id, { current: prev.current, target: next, maxRad })
+    this.syncSpeakerAudio()
+    this.lastTick = performance.now()
+    this.request()
+    return { open, deg }
+  }
+  syncSpeakerAudio() {
+    if (typeof Audio === 'undefined' || !this.state) return
+    const playing = this.state.layout.items.some(
+      (f) => hasSpeakerAudio(f.kind) && (this.fridgeStates.get(f.id)?.target ?? 0) > 0.5,
+    )
+    if (playing) {
+      if (!this.speakerAudio) {
+        this.speakerAudio = new Audio('./audio/I-found-love.mp4')
+        this.speakerAudio.loop = true
+      }
+      void this.speakerAudio.play().catch(() => {})
+    } else if (this.speakerAudio) {
+      this.speakerAudio.pause()
+      this.speakerAudio.currentTime = 0
+    }
+  }
+  toggleFridge(id: string) {
+    return this.setFridgeOpen(id, !this.isFridgeOpen(id))
+  }
   render() {
     if (!this.state || !this.width || !this.height) return
+    const now = performance.now()
+    const dt = this.lastTick ? Math.min(64, now - this.lastTick) : 16
+    this.lastTick = now
+    let animating = false
+    if (this.bayCoverState.current !== this.bayCoverState.target) {
+      const step = dt / 420
+      this.bayCoverState.current =
+        this.bayCoverState.current < this.bayCoverState.target
+          ? Math.min(this.bayCoverState.target, this.bayCoverState.current + step)
+          : Math.max(this.bayCoverState.target, this.bayCoverState.current - step)
+      applyCover(this.bayCoverGroup, this.bayCoverState.current)
+      if (this.bayCoverState.current !== this.bayCoverState.target) animating = true
+    }
+    for (const [id, rig] of this.doorRigs) {
+      const d = this.doorStates.get(id)
+      if (d && d.current !== d.target) {
+        const step = dt / 380
+        d.current =
+          d.current < d.target ? Math.min(d.target, d.current + step) : Math.max(d.target, d.current - step)
+        applyDoor(rig, d.current)
+        if (d.current !== d.target) animating = true
+      }
+      const hit = this.doorCollisions(id).length > 0
+      rig.leafMat.color.set(hit ? '#d74134' : rig.baseColor)
+    }
+    for (const [id, fs] of this.fridgeStates) {
+      const m = this.models.get(id)
+      const item = this.state.layout.items.find((f) => f.id === id)
+      if (fs.current !== fs.target) {
+        const step = dt / 420
+        fs.current =
+          fs.current < fs.target ? Math.min(fs.target, fs.current + step) : Math.max(fs.target, fs.current - step)
+        if (m) applyFridgeDoors(m.group, fs.current, fs.maxRad)
+        if (fs.current !== fs.target) animating = true
+      }
+      if (m && item && hasSpeakerAudio(item.kind) && fs.current > 0.01) {
+        animateSpeakerWaves(m.group, now, fs.current)
+        if (fs.target > 0.5) animating = true
+      }
+    }
+    this.applyLighting()
+    if (this.residentsSim.update(dt)) animating = true
     this.orient()
     this.renderer.render(this.scene, this.camera)
     this.annotate()
+    this.positionElevate()
+    if (animating) this.request()
+  }
+  positionElevate() {
+    const el = this.host.parentElement?.querySelector<HTMLElement>('.elevate')
+    if (!el || !this.state || !this.width || !this.height) return
+    const { mode, layout, selected, cut, lid } = this.state
+    const f = layout.items.find((item) => item.id === selected)
+    if (!f || mode === 'walk') return
+    const topZ = itemZ(f) + f.h
+    const shownZ = mode === '3D' && cut > 0 && !lid ? Math.min(topZ, cut) : topZ
+    const pt = this.project(f, mode === '2D' ? 5 : shownZ + 60)
+    const x = clamp(pt.x, 165, this.width - 165)
+    const y = clamp(pt.y - 34, 68, this.height - 90)
+    el.style.left = Math.round(x) + 'px'
+    el.style.top = Math.round(y) + 'px'
+    el.style.opacity = '1'
   }
   annotate() {
     const ctx = this.overlay.getContext('2d')!,
-      { mode, layout, selected, points, house, labels } = this.state
+      { mode, layout, selected, selectedBuiltIn, points, house, labels, cut, lid } = this.state
     ctx.setTransform(2, 0, 0, 2, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
     if (mode === 'walk') return
     const ink = '#324256',
       blue = '#2365ef',
       red = '#d74134'
-    const tag = (p: Point, text: string, bg: string, color: string, size = 12) => {
-      const { x, y } = this.project(p)
-      ctx.font = '500 ' + size + 'px -apple-system, "Noto Sans CJK KR", sans-serif'
+    const tag = (p: Point, text: string, bg: string, color: string, size = 12, border = '', z = 5) => {
+      const { x, y } = this.project(p, z)
+      ctx.font = '600 ' + size + 'px -apple-system, "Noto Sans CJK KR", sans-serif'
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
       const w = ctx.measureText(text).width + 16
@@ -382,6 +805,11 @@ export class View {
       ctx.roundRect(x - w / 2, y - 12, w, 24, 7)
       ctx.fillStyle = bg
       ctx.fill()
+      if (border) {
+        ctx.strokeStyle = border
+        ctx.lineWidth = 1
+        ctx.stroke()
+      }
       ctx.fillStyle = color
       ctx.fillText(text, x, y)
     }
@@ -427,30 +855,15 @@ export class View {
       }
       tag({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, text, color, 'white')
     }
-    if (mode === '2D' || selected) for (const door of house.doors) arc(door, '#866c48')
+    for (const door of house.doors) {
+      const hit = this.doorCollisions(door.id).length > 0
+      if (mode === '2D' || selected || selectedBuiltIn || hit || this.activeDoor === door.id)
+        arc(door, hit ? red : '#866c48')
+    }
     if (mode === '2D' && this.state.dimensionGroup) {
       for (const d of house.dimensions.filter((d) => d.group === this.state.dimensionGroup))
         dims(d.p, d.q, d.mm.toLocaleString('ko-KR'), blue)
       return
-    }
-    if (labels && !selected && !this.state.measuring && this.width > 520) {
-      for (const r of house.rooms) {
-        if (
-          ['hall', 'niche', 'storage', 'pantry', 'utilityNorth', 'closet', 'dress', 'balcony'].includes(
-            r.id,
-          )
-        )
-          continue
-        if (this.scale < 0.79 || (this.width < 850 && r.w < 2500)) continue
-        const p = { x: r.x, y: r.y + (r.id === 'kitchen' ? 505 : 0) }
-        if (
-          layout.items.some(
-            (f) => Math.abs(f.x - p.x) < f.w * 0.5 + 350 && Math.abs(f.y - p.y) < f.d * 0.5 + 220,
-          )
-        )
-          continue
-        tag(p, r.name, '#ffffffcd', ink, 12)
-      }
     }
     if (mode === '2D') {
       const c = house.config,
@@ -466,21 +879,57 @@ export class View {
     if (f) {
       const { issues, gaps } = inspect(f, layout.items, house),
         color = issues.length ? red : blue
-      if (f.side || f.front || f.back) path(corners(envelope(f)), blue, '#2664ff0e', true)
-      if (f.kind === 'fridge' && f.open) fridgeDoors(f).forEach((s) => arc(s, '#c27916'))
-      else if (f.open) path(corners(opening(f)), '#c27916', '#c2791620', true)
-      path(corners(f), color, color + '13')
-      if (mode === '3D') {
-        const upper = corners(f).map((p) => this.project(p, f.h))
+      const baseZ = itemZ(f)
+      const polyAt = (pts: Point[], z: number, stroke: string, fill = '', dash = false) => {
         ctx.beginPath()
-        for (const v of upper) ctx.lineTo(v.x, v.y)
-        ctx.closePath()
-        ctx.strokeStyle = color
-        ctx.lineWidth = 1.4
+        ctx.setLineDash(dash ? [4, 4] : [])
+        ctx.strokeStyle = stroke
+        ctx.lineWidth = dash ? 1.2 : 1.7
+        for (const [i, p] of pts.entries()) {
+          const v = this.project(p, z)
+          if (i) ctx.lineTo(v.x, v.y)
+          else ctx.moveTo(v.x, v.y)
+        }
+        if (fill) {
+          ctx.closePath()
+          ctx.fillStyle = fill
+          ctx.fill()
+        } else {
+          ctx.closePath()
+        }
         ctx.stroke()
+        ctx.setLineDash([])
+      }
+      if (f.side || f.front || f.back) path(corners(envelope(f)), blue, '#2664ff0e', true)
+      if (isFridge(f.kind) && f.open) fridgeDoors(f).forEach((s) => arc(s, '#c27916'))
+      else if (f.open) path(corners(opening(f)), '#c27916', '#c2791620', true)
+      if (mode === '3D') {
+        if (baseZ > 0) {
+          polyAt(corners(f), 5, color + '70', '', true)
+          const floorC = this.project(f, 5),
+            baseC = this.project(f, baseZ)
+          ctx.beginPath()
+          ctx.setLineDash([4, 4])
+          ctx.strokeStyle = color
+          ctx.lineWidth = 1.4
+          ctx.moveTo(floorC.x, floorC.y)
+          ctx.lineTo(baseC.x, baseC.y)
+          ctx.stroke()
+          ctx.setLineDash([])
+        }
+        polyAt(corners(f), Math.max(5, baseZ), color, color + '13')
+        const topH = cut > 0 && !lid ? Math.min(baseZ + f.h, cut) : baseZ + f.h
+        polyAt(corners(f), topH, color, '', false)
+      } else {
+        path(corners(f), color, color + '13')
       }
       const tip = offset(f, f.a, 0, f.d / 2)
-      path([offset(tip, f.a, -71, 45), offset(tip, f.a, 71, 45), offset(tip, f.a, 0, 155)], color, color)
+      polyAt(
+        [offset(tip, f.a, -71, 45), offset(tip, f.a, 71, 45), offset(tip, f.a, 0, 155)],
+        mode === '3D' ? Math.max(5, baseZ) : 5,
+        color,
+        color,
+      )
       if (!issues.some((x) => x.includes('겹침')))
         gaps.forEach((g, i) => {
           if (!Number.isFinite(g) || g < 1) return
@@ -488,6 +937,28 @@ export class View {
             p = offset(f, a, (i < 2 ? f.w : f.d) / 2, 0)
           dims(p, offset(p, a, g, 0), String(g), color)
         })
+    }
+    const builtIn = house.builtIns.find((item) => item.id === selectedBuiltIn)
+    if (builtIn && !builtIn.hidden) {
+      path(corners(builtIn), blue, blue + '18')
+      if (mode === '3D') {
+        const topH = cut > 0 && !lid ? Math.min(builtIn.h, cut) : builtIn.h
+        const upper = corners(builtIn).map((p) => this.project(p, topH))
+        ctx.beginPath()
+        for (const v of upper) ctx.lineTo(v.x, v.y)
+        ctx.closePath()
+        ctx.strokeStyle = blue
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+      }
+      if (builtIn.kind === 'fixture') {
+        const tip = offset(builtIn, builtIn.a, 0, builtIn.d / 2)
+        path(
+          [offset(tip, builtIn.a, -60, 35), offset(tip, builtIn.a, 60, 35), offset(tip, builtIn.a, 0, 130)],
+          blue,
+          blue,
+        )
+      }
     }
     if (points.length === 2)
       dims(
@@ -497,6 +968,19 @@ export class View {
         blue,
       )
     else if (points[0]) tag(points[0], '시작', blue, 'white')
+    if (labels && !this.state.measuring && this.width > 520) {
+      for (const r of house.rooms) {
+        if (
+          ['hall', 'niche', 'storage', 'pantry', 'utilityNorth', 'closet', 'dress', 'balcony'].includes(
+            r.id,
+          )
+        )
+          continue
+        if (this.scale < 0.79 || (this.width < 850 && r.w < 2500)) continue
+        const p = { x: r.x, y: r.y + (r.id === 'kitchen' ? 505 : 0) }
+        tag(p, r.name, '#fffffff0', ink, 12, '#cfd8e4')
+      }
+    }
   }
   image() {
     this.render()
@@ -511,6 +995,11 @@ export class View {
     return canvas.toDataURL('image/png')
   }
   destroy() {
+    this.renderer.setAnimationLoop(null)
+    this.speakerAudio?.pause()
+    this.speakerAudio = null
+    this.envRT?.dispose()
+    this.envRT = null
     this.observer.disconnect()
     cancelAnimationFrame(this.frame)
     dispose(this.scene)

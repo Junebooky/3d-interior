@@ -259,3 +259,437 @@ test('detail groups and fridge comparison on mirrored 56A', async ({ page: p }) 
   await enter(p, '높이', '1981')
   await expect(p.locator('.result')).toContainText('냉장고장 높이 부족')
 })
+test('home furniture catalog options and Meta+drag panning in 3D and 2D', async ({ page: p }) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  await expect(p.locator('.warnings')).toHaveCount(0)
+  await button(p, '우리 집').click()
+  await expect(p.locator('aside')).toContainText('우리집 냉장고')
+  await expect(p.locator('aside')).toContainText('우리집 3단 분리수거함')
+  await expect(p.locator('aside')).toContainText('우리집 세탁기·건조기')
+  await p.locator('aside button').filter({ hasText: '우리집 3단 분리수거함' }).click()
+  await expect(p.getByLabel('제품명')).toHaveValue('우리집 3단 분리수거함')
+  await button(p, '가구').click()
+  const homeButtons = p.locator('.home-catalog button')
+  await expect(homeButtons).toHaveCount(19)
+  await expect(p.locator('.home-catalog button svg.home-icon')).toHaveCount(19)
+  for (const label of [
+    '우리집 옷장 1',
+    '우리집 옷장 2',
+    '우리집 소파',
+    '우리집 냉장고',
+    '우리집 3단 분리수거함',
+    '우리집 침대',
+    '우리집 게이밍 책상',
+    '우리집 게이밍 모니터',
+    '우리집 세탁기·건조기',
+    '우리집 공기청정기',
+    '우리집 식기세척기',
+    '우리집 벽걸이 TV',
+    '우리집 TV 수납장',
+    '우리집 스피커',
+    '우리집 장식장',
+    '우리집 미니 냉장고',
+    '우리집 리프트업 테이블',
+    '우리집 우산꽂이',
+    '우리집 간접조명등',
+  ]) {
+    await expect(homeButtons.filter({ hasText: label })).toHaveCount(1)
+  }
+  await homeButtons.filter({ hasText: '우리집 냉장고' }).click()
+  await expect(p.locator('.dimensionList')).toContainText('냉장고장과 제품 비교')
+  await expect(p.locator('.dimensionList')).toContainText('127 여유')
+  await button(p, '가구').click()
+  await homeButtons.filter({ hasText: '우리집 소파' }).click()
+  const sofaX = await p.getByLabel('중심 X').inputValue()
+  const sofaY = await p.getByLabel('중심 Y').inputValue()
+  const stage = p.locator('.viewport')
+  const b = (await stage.boundingBox())!
+  await frame(p)
+  await expect(stage).not.toHaveClass(/\bpan\b/)
+  await p.keyboard.down('Meta')
+  await expect(stage).toHaveClass(/\bpan\b/)
+  const before3d = await stage.locator('canvas').first().screenshot()
+  await p.mouse.move(b.x + b.width * 0.48, b.y + b.height * 0.64)
+  await p.mouse.down()
+  await p.mouse.move(b.x + b.width * 0.48 + 70, b.y + b.height * 0.64 + 40, { steps: 4 })
+  await p.mouse.up()
+  await p.keyboard.up('Meta')
+  await expect(stage).not.toHaveClass(/\bpan\b/)
+  await frame(p)
+  const after3d = await stage.locator('canvas').first().screenshot()
+  expect(after3d.equals(before3d)).toBe(false)
+  await expect(p.getByLabel('중심 X')).toHaveValue(sofaX)
+  await expect(p.getByLabel('중심 Y')).toHaveValue(sofaY)
+  await button(p, '2D 평면').click()
+  await frame(p)
+  const beforeNoMeta2d = await stage.locator('canvas').first().screenshot()
+  await p.mouse.move(b.x + 80, b.y + 80)
+  await p.mouse.down()
+  await p.mouse.move(b.x + 150, b.y + 130, { steps: 3 })
+  await p.mouse.up()
+  await frame(p)
+  expect((await stage.locator('canvas').first().screenshot()).equals(beforeNoMeta2d)).toBe(true)
+  const before2d = await stage.locator('canvas').first().screenshot()
+  await p.keyboard.down('Meta')
+  await p.mouse.move(b.x + b.width * 0.445, b.y + b.height * 0.665)
+  await p.mouse.down()
+  await p.mouse.move(b.x + b.width * 0.445 + 65, b.y + b.height * 0.665 + 45, { steps: 4 })
+  await p.mouse.up()
+  await p.keyboard.up('Meta')
+  await expect(stage).not.toHaveClass(/\bpan\b/)
+  await frame(p)
+  const after2d = await stage.locator('canvas').first().screenshot()
+  expect(after2d.equals(before2d)).toBe(false)
+  await expect(p.getByLabel('중심 X')).toHaveValue(sofaX)
+  await expect(p.getByLabel('중심 Y')).toHaveValue(sofaY)
+  expect(errors).toEqual([])
+})
+test('full-height default walls, real wardrobe sizes, and clickable built-in fixtures & glass walls', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  await button(p, '공간').click()
+  await expect(button(p, '전체')).toHaveClass(/on/)
+  await button(p, '가구').click()
+  await expect(p.locator('.home-catalog')).toContainText('1670 × 550')
+  await expect(p.locator('.home-catalog')).toContainText('3300 × 650')
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 옷장 2' }).click()
+  await expect(p.getByLabel('높이')).toHaveValue('2150')
+  await button(p, '공간').click()
+  await p.locator('aside button').filter({ hasText: '드레스룸 화장대' }).click()
+  await expect(p.getByLabel('색상')).toHaveValue('#ffffff')
+  await button(p, '공간').click()
+  await p.locator('aside button').filter({ hasText: '공용 욕실 변기' }).click()
+  await expect(p.locator('aside h2')).toHaveText('기존 요소 편집')
+  await enter(p, '가로', '480')
+  await button(p, '숨기기').click()
+  await expect(button(p, '다시 표시')).toBeVisible()
+  await button(p, '원래대로').click()
+  await expect(p.getByLabel('가로')).toHaveValue('400')
+  await button(p, '공간').click()
+  await p.locator('aside button').filter({ hasText: '침실 유리벽' }).click()
+  await button(p, '일반 벽').click()
+  await expect(button(p, '일반 벽')).toHaveClass(/on/)
+  await button(p, '철거 · 개방').click()
+  await expect(p.locator('aside')).toContainText('철거 · 개방 상태예요')
+  await ready(p)
+  await button(p, '2D 평면').click()
+  await frame(p)
+  const box = (await p.locator('.viewport').boundingBox())!
+  const scale = Math.max((14.2 * box.width) / 1195, (10.36 * box.width) / (box.height - 165))
+  const toScreen = (mmX: number, mmY: number) => ({
+    x: box.x + box.width / 2 + ((mmX / 1000 - 6.3) / scale) * box.width,
+    y: box.y + box.height / 2 + ((mmY / 1000 - 4.44) / scale) * box.width,
+  })
+  const island = toScreen(4650, 2100)
+  await p.mouse.click(island.x, island.y)
+  await expect(p.locator('aside h2')).toHaveText('기존 요소 편집')
+  await expect(p.getByLabel('이름')).toHaveValue('주방 아일랜드')
+  await p.reload()
+  await ready(p)
+  await button(p, '공간').click()
+  await expect(p.locator('aside button').filter({ hasText: '침실 유리벽' })).toContainText('철거 · 개방')
+  expect(errors).toEqual([])
+})
+test('kitchen bay curtain rolls from cabinet and doors click open/close with furniture collision detection', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  const stage = p.locator('.viewport')
+  await button(p, '공간').click()
+  const beforeCurtain = await stage.locator('canvas').first().screenshot()
+  await button(p, '분리수거함 가림막 올리기').click()
+  await expect(p.locator('.toast')).toContainText('분리수거장 가림막을 올렸어요.')
+  await expect(button(p, '분리수거함 가림막 내리기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  const afterCurtain = await stage.locator('canvas').first().screenshot()
+  expect(afterCurtain.equals(beforeCurtain)).toBe(false)
+  await button(p, '분리수거함 가림막 내리기').click()
+  await expect(p.locator('.toast')).toContainText('분리수거장 가림막을 내렸어요.')
+
+  await button(p, '2D 평면').click()
+  await frame(p)
+  const box = (await stage.boundingBox())!
+  const scale = Math.max((14.2 * box.width) / 1195, (10.36 * box.width) / (box.height - 165))
+  const toScreen = (mmX: number, mmY: number) => ({
+    x: box.x + box.width / 2 + ((mmX / 1000 - 6.3) / scale) * box.width,
+    y: box.y + box.height / 2 + ((mmY / 1000 - 4.44) / scale) * box.width,
+  })
+  const doorSpot = toScreen(9920, 5280)
+  const beforeDoor = await stage.locator('canvas').first().screenshot()
+  await p.mouse.click(doorSpot.x, doorSpot.y)
+  await expect(p.locator('.toast')).toContainText('침실 1 문 닫힘 · 간섭 없음')
+  await p.waitForTimeout(450)
+  await frame(p)
+  const afterDoor = await stage.locator('canvas').first().screenshot()
+  expect(afterDoor.equals(beforeDoor)).toBe(false)
+
+  await button(p, '가구').click()
+  await p.locator('.catalog button').filter({ hasText: '의자' }).first().click()
+  await enter(p, '중심 X', '10180')
+  await enter(p, '중심 Y', '5240')
+  await button(p, '공간').click()
+  const bedDoorBtn = p.locator('aside button').filter({ hasText: '침실 1 문' })
+  await expect(bedDoorBtn).toContainText('충돌 (의자)')
+  await bedDoorBtn.click()
+  await expect(p.locator('.toast')).toContainText('부딪혀요')
+  expect(errors).toEqual([])
+})
+test('living room TV set fits cleanly and floating elevation controls raise dishwasher onto kitchen counter', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 TV 수납장' }).click()
+  await expect(p.locator('.result')).toContainText('모델상 간섭 없음')
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 벽걸이 TV' }).click()
+  await expect(p.getByLabel('바닥 거리')).toHaveValue('920')
+  await expect(p.locator('.result')).toContainText('모델상 간섭 없음')
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 스피커' }).click()
+  await expect(p.getByLabel('바닥 거리')).toHaveValue('340')
+  await expect(p.locator('.result')).toContainText('모델상 간섭 없음')
+  await expect(p.locator('.warnings')).toHaveCount(0)
+
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 식기세척기' }).click()
+  await enter(p, '중심 X', '4230')
+  await enter(p, '중심 Y', '2190')
+  await frame(p)
+  const elevate = p.locator('.elevate')
+  await expect(elevate).toBeVisible()
+  await expect(elevate.locator('.elevateVal')).toHaveText('0 mm')
+  await p.getByRole('button', { name: '위로 올리기', exact: true }).click()
+  await expect(p.getByLabel('바닥 거리')).toHaveValue('100')
+  await expect(elevate.locator('.elevateVal')).toHaveText('100 mm')
+  await p.getByRole('button', { name: '아래로 내리기', exact: true }).click()
+  await expect(p.getByLabel('바닥 거리')).toHaveValue('0')
+  await elevate.locator('.elevateSnap').click()
+  await expect(p.getByLabel('바닥 거리')).toHaveValue('880')
+  await expect(p.locator('.result')).toContainText('모델상 간섭 없음')
+  expect(errors).toEqual([])
+})
+test('display shelf, always-on-top room labels, and entry shoe cabinet + pantry shelving', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 장식장' }).click()
+  await expect(p.getByLabel('높이')).toHaveValue('1250')
+  await expect(p.locator('.result')).toContainText('모델상 간섭 없음')
+
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 침대' }).click()
+  await enter(p, '중심 X', '11150')
+  await enter(p, '중심 Y', '6475')
+  await button(p, '2D 평면').click()
+  await button(p, '공간').click()
+  await expect(p.locator('aside')).toContainText('현관 신발장')
+  await expect(p.locator('aside')).toContainText('현관 팬트리 상단 수납장')
+  await expect(p.locator('aside')).toContainText('현관 팬트리 측면 수납장')
+  await expect(p.locator('aside')).toContainText('침구 팬트리 상단 선반')
+  await expect(p.locator('aside')).toContainText('드레스룸 팬트리 상단 선반')
+  await frame(p)
+  const overlayOn = await p.locator('.viewport canvas.overlay').screenshot()
+  await p.getByLabel('공간 이름').uncheck()
+  await frame(p)
+  const overlayOff = await p.locator('.viewport canvas.overlay').screenshot()
+  expect(overlayOn.equals(overlayOff)).toBe(false)
+  expect(errors).toEqual([])
+})
+test('floating left/right/rotate toolbar and click-to-open mini fridge & BESPOKE fridge doors', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 미니 냉장고' }).click()
+  await expect(p.getByLabel('가로')).toHaveValue('480')
+  const startX = Number(await p.getByLabel('중심 X').inputValue())
+  await p.getByRole('button', { name: '오른쪽으로 이동', exact: true }).click()
+  await expect(p.getByLabel('중심 X')).toHaveValue(String(startX + 100))
+  await p.getByRole('button', { name: '왼쪽으로 이동', exact: true }).click()
+  await expect(p.getByLabel('중심 X')).toHaveValue(String(startX))
+  await p.getByRole('button', { name: '90도 회전', exact: true }).click()
+  await expect(p.getByLabel('회전 °')).toHaveValue('-90')
+
+  const stage = p.locator('.viewport canvas').first()
+  await frame(p)
+  const beforeMini = await stage.screenshot()
+  await button(p, '냉장고 문 열기').click()
+  await expect(button(p, '냉장고 문 닫기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeMini)).toBe(false)
+
+  await button(p, '우리 집').click()
+  await p.locator('aside button').filter({ hasText: '우리집 냉장고' }).click()
+  await frame(p)
+  const beforeMain = await stage.screenshot()
+  await button(p, '냉장고 문 열기').click()
+  await expect(button(p, '냉장고 문 닫기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeMain)).toBe(false)
+  expect(errors).toEqual([])
+})
+test('lift-up sofa table, movable umbrella stand, washer door open angle, and Sims resident in/out', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  const stage = p.locator('.viewport canvas').first()
+
+  // 1) Lift-up table
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 리프트업 테이블' }).click()
+  await expect(p.getByLabel('가로')).toHaveValue('1200')
+  await expect(p.getByLabel('깊이', { exact: true })).toHaveValue('540')
+  await expect(p.getByLabel('높이')).toHaveValue('372')
+  await frame(p)
+  const beforeLift = await stage.screenshot()
+  await button(p, '상판 올리기').click()
+  await expect(button(p, '상판 내리기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeLift)).toBe(false)
+
+  // 2) Independently movable umbrella stand
+  await button(p, '우리 집').click()
+  await p.locator('aside button').filter({ hasText: '우리집 우산꽂이' }).click()
+  const umbX = Number(await p.getByLabel('중심 X').inputValue())
+  await p.getByRole('button', { name: '오른쪽으로 이동', exact: true }).click()
+  await expect(p.getByLabel('중심 X')).toHaveValue(String(umbX + 100))
+
+  // 3) Washer/dryer door opens with calculated clearance angle
+  await button(p, '우리 집').click()
+  await p.locator('aside button').filter({ hasText: '우리집 세탁기·건조기' }).click()
+  await frame(p)
+  const beforeWasher = await stage.screenshot()
+  await button(p, '세탁기·건조기 문 열기').click()
+  await expect(p.locator('.toast')).toContainText('°')
+  await expect(button(p, '세탁기·건조기 문 닫기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeWasher)).toBe(false)
+
+  // 4) Wardrobe 2 sliding doors open to reveal clothes inside
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 옷장 2' }).click()
+  await frame(p)
+  const beforeWardrobe = await stage.screenshot()
+  await button(p, '옷장 문 열기').click()
+  await expect(button(p, '옷장 문 닫기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeWardrobe)).toBe(false)
+
+  // 5) Indirect living-room floor lamp toggles main ceiling/sun light down and warms room
+  await button(p, '우리 집').click()
+  await p.locator('aside button').filter({ hasText: '우리집 간접조명등' }).click()
+  await frame(p)
+  const beforeLamp = await stage.screenshot()
+  await button(p, '간접조명 켜기').click()
+  await expect(button(p, '간접조명 끄기')).toBeVisible()
+  await p.waitForTimeout(500)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeLamp)).toBe(false)
+  await button(p, '간접조명 끄기').click()
+  await expect(button(p, '간접조명 켜기')).toBeVisible()
+
+  // 6) First-person walk mode glides past lift-up table / sofa instead of blocking on furniture
+  await button(p, '1인칭').click()
+  await frame(p)
+  const beforeWalk = await stage.screenshot()
+  await p.keyboard.press('w')
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeWalk)).toBe(false)
+  await button(p, '3D 공간').click()
+
+  // 7) Speaker plays I-found-love.mp4 with LED & wave animation
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 스피커' }).click()
+  await frame(p)
+  await button(p, '음악 재생').click()
+  await expect(p.locator('.toast')).toContainText('I-found-love')
+  await expect(button(p, '음악 정지')).toBeVisible()
+  await button(p, '음악 정지').click()
+  await expect(button(p, '음악 재생')).toBeVisible()
+
+  // 8) Residents toggle in/out with bed newborn baby (default OFF)
+  await button(p, '가구').click()
+  await p.locator('.home-catalog button').filter({ hasText: '우리집 침대' }).click()
+  await expect(button(p, '캐릭터 입장')).toBeVisible()
+  await frame(p)
+  const beforeRes = await stage.screenshot()
+  await button(p, '캐릭터 입장').click()
+  await expect(button(p, '캐릭터 퇴장')).toBeVisible()
+  await p.waitForTimeout(450)
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeRes)).toBe(false)
+  await button(p, '캐릭터 퇴장').click()
+  await expect(button(p, '캐릭터 입장')).toBeVisible()
+  expect(errors).toEqual([])
+})
+test('photoreal wallpaper & bathroom interior editor and live VR 360 mode work end-to-end', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto('/')
+  await ready(p)
+  const stage = p.locator('.viewport canvas').first()
+
+  // 1) Open finish editor, change wallpaper to fluted temba & inspect canvas update
+  await button(p, '마감').click()
+  await frame(p)
+  const beforeWp = await stage.screenshot()
+  await button(p, '템바보드').click()
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeWp)).toBe(false)
+
+  // 2) Switch bathroom view & customize marble tile, matte black hardware, and tiled half-wall
+  await button(p, '공용 욕실 보기').click()
+  await frame(p)
+  const beforeBath = await stage.screenshot()
+  await button(p, '비앙코 마블').first().click()
+  await button(p, '매트 블랙').click()
+  await button(p, '조적 하프월').click()
+  await frame(p)
+  expect((await stage.screenshot()).equals(beforeBath)).toBe(false)
+
+  // 3) Enter 실사 VR mode, teleport to rooms, export 360° VR panorama, and exit cleanly
+  await button(p, '실사 VR').click()
+  await expect(p.locator('.vr-bar')).toBeVisible()
+  await p.locator('.vr-rooms button').filter({ hasText: '거실' }).click()
+  await frame(p)
+  const [dl] = await Promise.all([
+    p.waitForEvent('download'),
+    button(p, '360° VR 저장').click(),
+  ])
+  expect(dl.suggestedFilename()).toContain('360vr.jpg')
+  await button(p, 'VR 나가기').click()
+  await expect(p.locator('.vr-bar')).toBeHidden()
+  expect(errors).toEqual([])
+})

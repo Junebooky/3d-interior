@@ -2,6 +2,8 @@ import {
   defaults,
   build,
   migrateConfig,
+  builtInNames,
+  type BuiltInEdit,
   type DoorWidths,
   type Rect,
   type Config,
@@ -9,7 +11,7 @@ import {
 export const catalog = [
   ['sofa', '패브릭 소파', 2800, 950, 850, '#b4bca9', 7200, 6320, 0],
   ['fridge', '냉장고', 910, 880, 1850, '#adc2c4', 6000, 2390, -90],
-  ['bed', '퀸 침대', 1550, 2060, 970, '#d4b6a0', 10650, 5750, 90],
+  ['bed', '퀸 침대', 1650, 2200, 970, '#d4b6a0', 10650, 5750, 90],
   ['dining', '식탁', 1450, 800, 745, '#b68156', 6480, 4350, 0],
   ['chair', '의자', 460, 500, 840, '#ad7655', 6250, 4870, 180],
   ['desk', '책상', 1400, 680, 740, '#bb9168', 1300, 6750, 0],
@@ -24,13 +26,49 @@ export const catalog = [
   ['curtain', '커튼', 2740, 110, 2190, '#ebe3d7', 7250, 7970, 0],
   ['rug', '러그', 2300, 1600, 12, '#c5b2a3', 7350, 5810, 0],
   ['custom', '직접 만들기', 600, 600, 600, '#96aeba', 7300, 4530, 0],
+  ['homeWardrobe1', '우리집 옷장 1', 1670, 550, 2100, '#6c5749', 420, 6500, -90],
+  ['homeWardrobe2', '우리집 옷장 2', 3300, 650, 2150, '#5c4637', 12050, 5550, 90],
+  ['homeSofa', '우리집 소파', 2950, 1000, 900, '#a79986', 7250, 6320, 0],
+  ['homeFridge', '우리집 냉장고', 912, 880, 1853, '#cfaab4', 6000, 2390, -90],
+  ['homeRecycleBin', '우리집 3단 분리수거함', 380, 440, 1200, '#f3f4f6', 6130, 3285, -90],
+  ['homeBed', '우리집 침대', 1650, 2200, 970, '#c8b49e', 10650, 5750, 90],
+  ['homeGamingDesk', '우리집 게이밍 책상', 1600, 800, 1260, '#23272e', 1350, 6800, 0],
+  ['homeGamingMonitor', '우리집 게이밍 모니터', 820, 260, 540, '#1d2128', 1350, 6550, 0],
+  ['homeWasherTower', '우리집 세탁기·건조기', 686, 844, 1968, '#2e3136', 3720, 1230, -90],
+  ['homeAirPurifier', '우리집 공기청정기', 380, 406, 712, '#e8e6e2', 8780, 7600, 0],
+  ['homeDishwasher', '우리집 식기세척기', 555, 500, 450, '#e8ddd0', 6950, 1200, 0],
+  ['homeTv', '우리집 벽걸이 TV', 1447, 40, 828, '#181a1e', 9018, 6515, 90],
+  ['homeTvStand', '우리집 TV 수납장', 2600, 400, 340, '#d6bfa8', 8838, 6515, 90],
+  ['homeSpeaker', '우리집 스피커', 210, 310, 360, '#191b1f', 8855, 7630, 90],
+  ['homeShelf', '우리집 장식장', 1200, 300, 1250, '#c29b70', 2940, 6880, -90],
+  ['homeMiniFridge', '우리집 미니 냉장고', 480, 500, 840, '#e6e8ec', 4950, 7550, 180],
+  ['homeLiftTable', '우리집 리프트업 테이블', 1200, 540, 372, '#d9c5aa', 7250, 5400, 0],
+  ['homeUmbrellaStand', '우리집 우산꽂이', 220, 220, 860, '#2d3138', 830, 2980, 0],
+  ['homeFloorLamp', '우리집 간접조명등', 360, 360, 1580, '#f3dfbe', 5750, 7650, 0],
 ] as const
 export type Kind = (typeof catalog)[number][0]
+export const isFridge = (kind: Kind) => kind === 'fridge' || kind === 'homeFridge'
+export const hasFridgeDoors = (kind: Kind) => kind === 'homeFridge' || kind === 'homeMiniFridge'
+export const hasWasherDoors = (kind: Kind) =>
+  kind === 'homeWasherTower' || kind === 'washer' || kind === 'dryer'
+export const hasWardrobeDoors = (kind: Kind) => kind === 'homeWardrobe2'
+export const hasLampLight = (kind: Kind) => kind === 'homeFloorLamp' || kind === 'lamp'
+export const hasSpeakerAudio = (kind: Kind) => kind === 'homeSpeaker'
+export const hasLiftTop = (kind: Kind) => kind === 'homeLiftTable'
+export const hasInteractiveModel = (kind: Kind) =>
+  hasFridgeDoors(kind) ||
+  hasWasherDoors(kind) ||
+  hasWardrobeDoors(kind) ||
+  hasLampLight(kind) ||
+  hasSpeakerAudio(kind) ||
+  hasLiftTop(kind)
+export const itemZ = (f: { z?: number }) => f.z ?? 0
 export type Item = Rect & {
   id: string
   kind: Kind
   name: string
   h: number
+  z?: number
   color: string
   brand: string
   price: number
@@ -44,6 +82,53 @@ export type Item = Rect & {
   image?: string
   model?: string
 }
+export type WallpaperPattern = 'silk' | 'linen' | 'paint' | 'temba' | 'wainscot' | 'concrete' | 'custom'
+export type TilePattern = 'porcelain' | 'marble' | 'terrazzo' | 'subway' | 'mosaic'
+export type TileSize = '300x300' | '300x600' | '600x600' | '600x1200'
+export type HardwareFinish = 'chrome' | 'nickel' | 'black' | 'gold'
+export type BathPartition = 'glass' | 'brick' | 'none'
+export type SurfaceFinish = {
+  color?: string
+  wallpaper?: WallpaperPattern
+  tile?: TilePattern
+  tileSize?: TileSize
+  groutColor?: string
+  groutWidth?: number
+  gloss?: number
+  image?: string
+}
+export type BathStyle = {
+  wallColor: string
+  wallTile: TilePattern
+  wallTileSize: TileSize
+  floorColor: string
+  floorTile: TilePattern
+  floorTileSize: TileSize
+  groutColor: string
+  groutWidth: number
+  hardware: HardwareFinish
+  mirrorLed: boolean
+  partition: BathPartition
+}
+export const defaultBath = (): BathStyle => ({
+  wallColor: '#e9e4dc',
+  wallTile: 'porcelain',
+  wallTileSize: '600x600',
+  floorColor: '#cfc9bf',
+  floorTile: 'porcelain',
+  floorTileSize: '300x300',
+  groutColor: '#dad4ca',
+  groutWidth: 2,
+  hardware: 'nickel',
+  mirrorLed: true,
+  partition: 'glass',
+})
+export const hardwareColors: Record<HardwareFinish, string> = {
+  chrome: '#dce2e8',
+  nickel: '#bdb8ae',
+  black: '#22252a',
+  gold: '#c9a66b',
+}
 export type Style = {
   wall: string
   oak: string
@@ -52,6 +137,11 @@ export type Style = {
   warm: number
   sun: number
   overrides: Record<string, string>
+  wallFinish?: WallpaperPattern
+  wallImage?: string
+  surfaces?: Record<string, SurfaceFinish>
+  bath?: BathStyle
+  photoreal?: boolean
 }
 export const presets = [
   ['웜 미니멀', '#f8f5ee', '#ddbd99', '#fff9f0', 1, 0.24],
@@ -77,22 +167,57 @@ export function create(kind: Kind): Item {
     x,
     y,
     a,
+    ...(kind === 'homeTv' ? { z: 920 } : kind === 'homeSpeaker' ? { z: 340 } : {}),
     brand: '',
     price: 0,
     url: '',
-    material: ['fridge', 'washer', 'dryer', 'tv'].includes(kind)
-      ? '금속'
-      : ['sofa', 'bed', 'curtain', 'rug'].includes(kind)
-        ? '패브릭'
-        : '우드',
+    material:
+      isFridge(kind) ||
+      [
+        'washer',
+        'dryer',
+        'tv',
+        'homeGamingMonitor',
+        'homeWasherTower',
+        'homeAirPurifier',
+        'homeDishwasher',
+        'homeTv',
+        'homeSpeaker',
+        'homeMiniFridge',
+        'homeUmbrellaStand',
+        'homeFloorLamp',
+      ].includes(kind)
+        ? '금속'
+        : kind === 'homeSofa'
+          ? '가죽'
+          : ['sofa', 'bed', 'homeBed', 'curtain', 'rug'].includes(kind)
+            ? '패브릭'
+            : '우드',
     side: 0,
     back: 0,
     front: 0,
     top: 0,
-    open: kind === 'fridge' ? w / 2 : kind === 'drawers' ? 360 : kind === 'closet' ? 480 : 0,
+    open: isFridge(kind)
+      ? w / 2
+      : kind === 'drawers' || kind === 'homeWardrobe1'
+        ? 360
+        : kind === 'closet'
+          ? 480
+          : kind === 'homeRecycleBin'
+            ? 220
+            : kind === 'homeWasherTower' || kind === 'homeMiniFridge'
+              ? 450
+              : kind === 'homeDishwasher'
+                ? 340
+                : 0,
   }
 }
-export type Layout = { name: string; items: Item[]; style: Style }
+export type Layout = {
+  name: string
+  items: Item[]
+  style: Style
+  builtIns?: Record<string, BuiltInEdit>
+}
 export type Project = {
   version: 1
   planRevision?: string
@@ -115,23 +240,54 @@ export function flipProject(p: Project): Project {
     layouts: p.layouts.map((layout) => ({
       ...layout,
       items: layout.items.map((f) => reflectItem(f, width)),
+      ...(layout.builtIns
+        ? {
+            builtIns: Object.fromEntries(
+              Object.entries(layout.builtIns).map(([id, e]) => [
+                id,
+                {
+                  ...e,
+                  ...(e.dx !== undefined ? { dx: -e.dx } : {}),
+                  ...(e.a !== undefined ? { a: e.a === 0 ? 0 : -e.a } : {}),
+                },
+              ]),
+            ),
+          }
+        : {}),
     })),
   }
 }
 export function initial(): Project {
   return flipProject({
     version: 1,
-    planRevision: '56A',
+    planRevision: '56A-4',
     mirrored: false,
     config: { ...defaults },
     layouts: [
-      blank(),
+      {
+        ...blank(),
+        items: (
+          ['homeFridge', 'homeRecycleBin', 'homeWasherTower', 'homeUmbrellaStand', 'homeFloorLamp'] as Kind[]
+        ).map(create),
+      },
       {
         name: '시안 B · 예시',
         style: style(2),
-        items: (['sofa', 'bed', 'dining', 'desk', 'fridge', 'lamp', 'rug', 'table'] as Kind[]).map(
-          create,
-        ),
+        items: (
+          [
+            'sofa',
+            'bed',
+            'dining',
+            'desk',
+            'homeFridge',
+            'homeRecycleBin',
+            'homeWasherTower',
+            'homeUmbrellaStand',
+            'lamp',
+            'rug',
+            'table',
+          ] as Kind[]
+        ).map(create),
       },
     ],
     active: 0,
@@ -151,6 +307,12 @@ export function parse(input: string): Project {
   }
   const color = (s: string) => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s)
   const num = (v: number, min = 0, max = 99999) => Number.isFinite(v) && v >= min && v <= max
+  const isImg = (s: string) => /^data:image\/(jpeg|png|webp);base64,/.test(s) && s.length < 4_000_000
+  const wpSet = new Set(['silk', 'linen', 'paint', 'temba', 'wainscot', 'concrete', 'custom'])
+  const tileSet = new Set(['porcelain', 'marble', 'terrazzo', 'subway', 'mosaic'])
+  const sizeSet = new Set(['300x300', '300x600', '600x600', '600x1200'])
+  const hwSet = new Set(['chrome', 'nickel', 'black', 'gold'])
+  const partSet = new Set(['glass', 'brick', 'none'])
   check(
     p.version === 1 &&
       Array.isArray(p.layouts) &&
@@ -159,7 +321,7 @@ export function parse(input: string): Project {
       p.layouts.length <= 50,
   )
   p.config = migrateConfig(p.config, p.planRevision)
-  p.planRevision = '56A'
+  p.planRevision = p.planRevision || '56A-3'
   build(p.config, p.doorWidths)
   for (const l of p.layouts) {
     const s = l.style
@@ -171,6 +333,40 @@ export function parse(input: string): Project {
         num(s.warm, 0, 1) &&
         num(s.sun, 0, 360),
     )
+    check(s.wallFinish === undefined || wpSet.has(s.wallFinish))
+    check(s.wallImage === undefined || isImg(s.wallImage))
+    check(s.photoreal === undefined || typeof s.photoreal === 'boolean')
+    if (s.surfaces !== undefined) {
+      check(s.surfaces !== null && typeof s.surfaces === 'object' && !Array.isArray(s.surfaces))
+      for (const sf of Object.values(s.surfaces)) {
+        check(sf !== null && typeof sf === 'object' && !Array.isArray(sf))
+        check(sf.color === undefined || color(sf.color))
+        check(sf.wallpaper === undefined || wpSet.has(sf.wallpaper))
+        check(sf.tile === undefined || tileSet.has(sf.tile))
+        check(sf.tileSize === undefined || sizeSet.has(sf.tileSize))
+        check(sf.groutColor === undefined || color(sf.groutColor))
+        check(sf.groutWidth === undefined || num(sf.groutWidth, 0.5, 8))
+        check(sf.gloss === undefined || num(sf.gloss, 0, 1))
+        check(sf.image === undefined || isImg(sf.image))
+      }
+    }
+    if (s.bath !== undefined) {
+      const b = s.bath
+      check(b !== null && typeof b === 'object' && !Array.isArray(b))
+      check(
+        color(b.wallColor) &&
+          tileSet.has(b.wallTile) &&
+          sizeSet.has(b.wallTileSize) &&
+          color(b.floorColor) &&
+          tileSet.has(b.floorTile) &&
+          sizeSet.has(b.floorTileSize) &&
+          color(b.groutColor) &&
+          num(b.groutWidth, 0.5, 8) &&
+          hwSet.has(b.hardware) &&
+          typeof b.mirrorLed === 'boolean' &&
+          partSet.has(b.partition),
+      )
+    }
     check(
       Array.isArray(l.items) &&
         l.items.length <= 300 &&
@@ -187,12 +383,34 @@ export function parse(input: string): Project {
         color(f.color) &&
           num(f.price, 0, 1e13) &&
           [f.w, f.h, f.d].every((v) => num(v, 1, 20000)) &&
+          (f.z === undefined || num(f.z, 0, 10000)) &&
           num(f.x, -30000, 50000) &&
           [f.y, f.a].every((v) => num(v, -30000, 30000)) &&
           [f.side, f.back, f.front, f.top, f.open].every((v) => num(v, 0, 10000)),
       )
       check(!f.image || /^data:image\/(jpeg|png|webp);base64,/.test(f.image))
       check(!f.model || /^data:application\/octet-stream;base64,/.test(f.model))
+    }
+    if (l.builtIns !== undefined) {
+      check(l.builtIns !== null && typeof l.builtIns === 'object' && !Array.isArray(l.builtIns))
+      for (const [id, e] of Object.entries(l.builtIns)) {
+        check(
+          Object.hasOwn(builtInNames, id) &&
+            e !== null &&
+            typeof e === 'object' &&
+            !Array.isArray(e),
+        )
+        check(e.name === undefined || (typeof e.name === 'string' && e.name.length < 4096))
+        check(e.dx === undefined || num(e.dx, -30000, 30000))
+        check(e.dy === undefined || num(e.dy, -30000, 30000))
+        check(e.a === undefined || num(e.a, -30000, 30000))
+        check(e.w === undefined || num(e.w, 20, 20000))
+        check(e.d === undefined || num(e.d, 20, 20000))
+        check(e.h === undefined || num(e.h, 20, 20000))
+        check(e.color === undefined || color(e.color))
+        check(e.hidden === undefined || typeof e.hidden === 'boolean')
+        check(e.mode === undefined || ['glass', 'wall', 'open'].includes(e.mode))
+      }
     }
   }
   // v1.0 backups stored all layouts in the original, right-bedroom orientation.
