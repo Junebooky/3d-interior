@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
 
 test('photo mode isolates the editor and supports review, replace, restore and a live fallback', async ({
   page,
@@ -63,4 +64,80 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   await button('VR 나가기').click()
   await expect(button('3D 공간')).toHaveClass(/activeMode/)
   expect(errors).toEqual([])
+})
+
+test('approved panorama survives a stale revision and a Blender reference render', async ({ page }) => {
+  test.setTimeout(120000)
+  const image = readFileSync(resolve('src/panoramas/living.jpg')).toString('base64')
+  let renders = 0
+  await page.route('**/api/render-tour/status', (route) => route.fulfill({ json: { available: true, busy: false } }))
+  await page.route('**/api/render-tour', (route) => {
+    renders++
+    return route.fulfill({ json: { ok: true, results: [{ id: 'living', width: 4096, dataUrl: 'data:image/jpeg;base64,' + image }] } })
+  })
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
+  const dialog = page.locator('.photoTour')
+  const heading = dialog.locator('.tourHeading')
+  const ready = () => expect(dialog.locator('.tourFrame')).toHaveAttribute('aria-busy', 'false', { timeout: 20000 })
+  await button('실사 VR').click()
+  await ready()
+  await button('이미지 관리').click()
+  await dialog.locator('input[type=file]').setInputFiles(resolve('src/panoramas/living.jpg'))
+  await ready()
+  await button('현재 시안으로 등록').click()
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+  await button('VR 나가기').click()
+
+  // Simulate a previously approved photo whose layout revision is no longer current.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('home-studio', 1)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('projects', 'readwrite')
+        const req = tx.objectStore('projects').openCursor()
+        req.onsuccess = () => {
+          const cursor = req.result
+          if (!cursor) return
+          if (String(cursor.key).startsWith('studio-vr-v1:') && String(cursor.key).endsWith(':living') && cursor.value.current) {
+            cursor.update({ ...cursor.value, current: { ...cursor.value.current, rev: 'obsolete-test-revision' } })
+          }
+          cursor.continue()
+        }
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+        tx.onabort = () => reject(tx.error)
+      })
+    } finally { db.close() }
+  })
+  await page.reload()
+  await expect(page.locator('.status')).toHaveText('저장됨', { timeout: 20000 })
+  await button('실사 VR').click()
+  await ready()
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+  await expect(heading).toContainText('갱신 필요')
+  expect(renders).toBe(0)
+  await button('이미지 관리').click()
+  await button('현재 방 Blender 참고 렌더 (4K)').click()
+  await expect(button('Blender 참고 이미지 검토')).toBeVisible({ timeout: 20000 })
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+  expect(renders).toBe(1)
+  await button('Blender 참고 이미지 검토').click()
+  await ready()
+  await expect(heading).toContainText('검수 대기')
+  await button('취소').click()
+  await ready()
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+  await button('VR 나가기').click()
+  await page.reload()
+  await button('실사 VR').click()
+  await ready()
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+  await button('이미지 관리').click()
+  await expect(button('Blender 참고 이미지 검토')).toBeVisible()
+  expect(renders).toBe(1)
 })
