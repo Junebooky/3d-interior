@@ -30,12 +30,14 @@ def enable_gpu(scene):
 s = bpy.context.scene
 s.render.engine='CYCLES'
 enable_gpu(s)
-s.cycles.samples=int(os.getenv('SAMPLES','24'))
+s.cycles.samples=int(os.getenv('SAMPLES','128'))
 s.cycles.max_bounces=7
 s.cycles.diffuse_bounces=4
 s.cycles.sample_clamp_indirect=4
-s.cycles.use_denoising=os.getenv('DENOISE','0')=='1'
-s.cycles.adaptive_threshold=.05
+s.cycles.use_denoising=os.getenv('DENOISE','1')=='1'
+s.cycles.adaptive_threshold=.025
+s.cycles.glossy_bounces=4
+s.cycles.transmission_bounces=6
 s.render.resolution_percentage=100
 s.render.resolution_x=W=int(os.getenv('WIDTH','4096'))
 s.render.resolution_y=W//2
@@ -52,7 +54,8 @@ bg.inputs[1].default_value=1.15
 random.seed(51)
 mats={}
 def linear(c):
-    return [((int(c[i:i+2],16)/255+.055)/1.055)**2.4 for i in (1,3,5)]
+    rgb=[int(c[i:i+2],16)/255 for i in (1,3,5)]
+    return [v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in rgb]
 def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
     key=(c,kind,rough,metal,alpha,glow)
     if key in mats: return mats[key]
@@ -68,6 +71,11 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
     if glow:
         shader.inputs['Emission Color'].default_value=(*color,1)
         shader.inputs['Emission Strength'].default_value=glow
+    if kind=='leather':
+        shader.inputs['Coat Weight'].default_value=.12
+        shader.inputs['Coat Roughness'].default_value=.38
+    if kind=='cloth':
+        shader.inputs['Sheen Weight'].default_value=.22
     wood=kind in ['oak','walnut','trim']
     if wood or kind in ['wall','stone','tile','leather','cloth']:
         xyz=n.new('ShaderNodeTexCoord')
@@ -89,9 +97,22 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
         link(ramp.outputs[0],shader.inputs['Base Color'])
         bump=n.new('ShaderNodeBump')
         bump.inputs['Strength'].default_value=.18
-        bump.inputs['Distance'].default_value=.00065
+        bump.inputs['Distance'].default_value=.00024 if kind=='leather' else .00038 if kind=='cloth' else .00065
         link(tex.outputs[0],bump.inputs['Height'])
-        link(bump.outputs[0],shader.inputs['Normal'])
+        if kind=='leather':
+            # Fine cellular pores, with separate low-frequency variation above.
+            grain=n.new('ShaderNodeTexVoronoi')
+            grain.feature='DISTANCE_TO_EDGE'
+            grain.inputs['Scale'].default_value=720
+            link(xyz.outputs['Object'],grain.inputs['Vector'])
+            pores=n.new('ShaderNodeBump')
+            pores.inputs['Strength'].default_value=.22
+            pores.inputs['Distance'].default_value=.00016
+            link(grain.outputs['Distance'],pores.inputs['Height'])
+            link(bump.outputs[0],pores.inputs['Normal'])
+            link(pores.outputs[0],shader.inputs['Normal'])
+        else:
+            link(bump.outputs[0],shader.inputs['Normal'])
     return m
 def mesh(name,verts,faces,mat):
     data=bpy.data.meshes.new(name)
@@ -162,30 +183,78 @@ def part(p):
             hx=x+sign*(w/2-.084)
             box('handle',hx,y-.101,.95,.026,.05,.18,material('#9fa09e','',.18,.7),.006)
 for p in house['parts']: part(p)
+# Only opt-in local, independently reviewed assets can replace procedural meshes.
+# GLB authoring convention: front/orientation must match the editor, closed pose.
+asset_dir=root/'assets'/'furniture'
+replacements={}
+for i,f in enumerate(items):
+    if 'custom' in f: continue
+    kind=f['kind']
+    if not kind.isalnum(): continue
+    asset=asset_dir/(kind+'.glb')
+    if asset.is_file(): replacements[i]=asset
+
+audit=[]
 for i,m in enumerate(load('meshes')):
     f=items[m['item']]
-    kind={'가죽':'leather','패브릭':'cloth','원목':'walnut'}.get(f['material'],'')
+    if m['item'] in replacements: continue
+    kind={'가죽':'leather','패브릭':'cloth','원목':'walnut','우드':'walnut'}.get(f['material'],'')
+    if m['metal']>.35 or m['opacity']<.99: kind=''
     mat=material(m['color'],kind,m['rough'],m['metal'],m['opacity'])
-    indices=m['index'] or list(range(len(m['verts'])))
+    indices=m['index'] if m['index'] is not None else list(range(len(m['verts'])))
     obj=mesh(f['kind']+'-'+str(m['item'])+'.'+str(i),m['verts'],[indices[j:j+3] for j in range(0,len(indices),3)],mat)
+    obj['studio_item_id']=f['id']
+    # Preserve Three.js vertex normals and UVs; smooth flags alone lose hard edges.
+    data=obj.data
+    normals=m.get('normals')
+    if normals and len(normals)==len(data.vertices):
+        for p in data.polygons: p.use_smooth=True
+        data.normals_split_custom_set_from_vertices(normals)
+    uv=m.get('uv')
+    if uv and len(uv)==len(data.vertices):
+        layer=data.uv_layers.new(name='UVMap')
+        for loop in data.loops: layer.data[loop.index].uv=uv[loop.vertex_index]
     if m['opacity']<.5: obj.visible_shadow=False
-for f in items:
-    if 'custom' not in f: continue
-    bpy.ops.object.select_all(action='DESELECT')
-    bpy.ops.import_scene.gltf(filepath=str(out/f['custom']))
-    nodes=bpy.context.selected_objects[:]
+for i,f in enumerate(items):
+    asset=replacements.get(i)
+    if 'custom' in f: asset=out/f['custom']
+    if asset is None: continue
+    before=set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(asset))
+    nodes=[o for o in bpy.data.objects if o not in before]
+    bpy.context.view_layer.update()
     bounds=[o.matrix_world@Vector(v) for o in nodes if o.type=='MESH' for v in o.bound_box]
+    if not bounds: raise ValueError('No geometry: '+str(asset))
     low,high=[Vector([fn(axis) for axis in zip(*bounds)]) for fn in (min,max)]
-    scale=min(f[k]/1000/max(.000001,dim) for k,dim in zip(('w','d','h'),high-low))
-    group=bpy.data.objects.new('custom',None)
+    dims=high-low
+    if min(dims)<=.000001: raise ValueError('Invalid asset bounds: '+str(asset))
+    desired=Vector([f[k]/1000 for k in ('w','d','h')])
+    # Custom user imports retain editor's aspect-preserving policy. Opt-in
+    # catalog assets fit the exact declared three-axis envelope instead.
+    scale=Vector([min(desired[j]/dims[j] for j in range(3))]*3) if 'custom' in f else Vector([desired[j]/dims[j] for j in range(3)])
+    group=bpy.data.objects.new('asset-'+f['id'],None)
     s.collection.objects.link(group)
+    origin=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
     for o in nodes:
-        if o.parent is None:
+        o['studio_item_id']=f['id']
+        if o.parent not in nodes:
+            transform=o.matrix_world.copy()
             o.parent=group
-            o.location-=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
-    group.scale=(scale,)*3
+            transform.translation-=origin
+            o.matrix_world=transform
+    group.scale=scale
     group.rotation_euler.z=-math.radians(f['a'])
-    group.location=(f['x']/1000,-f['y']/1000,.015+f.get('z',0)/1000)
+    group.location=(f['x']/1000,-f['y']/1000,.002 if f['kind']=='rug' else .015+f.get('z',0)/1000)
+    group['studio_item_id']=f['id']
+    audit.append({'id':f['id'],'kind':f['kind'],'asset':asset.name,'target_mm':list(desired*1000),'fitted_mm':[round(dims[j]*scale[j]*1000,3) for j in range(3)]})
+
+# Audit every rendered furniture item before lighting or camera rendering.
+bpy.context.view_layer.update()
+seen={o.get('studio_item_id') for o in s.objects if o.type=='MESH' and o.get('studio_item_id')}
+expected={f['id'] for f in items}
+if seen!=expected:
+    raise ValueError('Furniture identity mismatch: '+str(sorted(expected-seen)))
+(out/'asset-audit.json').write_text(json.dumps({'revision':load('camera')['revision'],'expected':len(expected),'rendered':len(seen),'assets':audit},ensure_ascii=False,indent=2))
 def light(kind,pos,aim,power,size,col):
     data=bpy.data.lights.new(kind,kind)
     data.energy=power
