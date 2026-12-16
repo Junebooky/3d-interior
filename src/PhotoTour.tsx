@@ -48,8 +48,19 @@ type Capture = {
   width: number
   other: Camera
   thumbnail: string
+  source?: 'imported' | 'blender' | 'live3d' | 'legacy'
 }
-type Entry = { current?: Capture; previous?: Capture }
+type Entry = { current?: Capture; previous?: Capture; candidate?: Capture }
+
+// Older records had no provenance: automatic Blender renders and user uploads
+// shared the same slot. Preserve them for review, but prefer the bundled original
+// where available until the user explicitly approves a replacement.
+function approvedCapture(entry: Entry | undefined, zone: Zone) {
+  const current = entry?.current
+  return current && (current.source === 'imported' || current.source === 'blender' || current.source === 'legacy' || !original[zone])
+    ? current
+    : undefined
+}
 const template = initial()
 const baseline = floorPlan(build(template.config, template.doorWidths, template.mirrored))
 const camera = (id: Zone, proj: Project) => {
@@ -142,6 +153,7 @@ async function photo(file: File, project: Project, id: Zone, height: number): Pr
       ),
       camera: point,
       rev: revision(project),
+      source: 'imported',
       image: new Blob([await file.arrayBuffer()], { type: file.type }),
       width: img.width,
       other: shot(project, nextZone, height),
@@ -192,23 +204,23 @@ export function PhotoTour({
   const [blenderOk, setBlenderOk] = useState(false),
     [blenderBusy, setBlenderBusy] = useState(false),
     [renderMsg, setRenderMsg] = useState('')
-  const autoAttempted = useRef(new Set<string>())
   const layout = project.layouts[project.active],
     key = (z: Zone) => 'studio-vr-v1:' + layout.id + ':' + z
   const rev = useMemo(() => revision(project), [project])
   const liveKey = `${rev}:${id}:${height}`
   const liveCap = liveShots[liveKey]
   const entry = entries[id]
-  const entryMatchesRev = entry?.current?.rev === rev
-  // Prefer user/Blender-registered panorama when matching or explicitly saved; otherwise use instant 360 capture for modified/new rooms.
-  const activeCapture = draft ?? (entryMatchesRev ? entry?.current : undefined) ?? liveCap ?? (original[id] && rev === base.revision ? undefined : entry?.current)
-  const usingLiveCapture = !draft && !entryMatchesRev && !!liveCap
-  const stale = (entry?.current?.rev ?? base.revision) !== rev
+  const approved = approvedCapture(entry, id)
+  // Revision changes mark a photograph stale; they must never replace it.
+  const activeCapture = draft ?? approved ?? (original[id] ? undefined : liveCap)
+  const usingLiveCapture = !draft && !approved && !original[id] && !!liveCap
+  const stale = (activeCapture?.rev ?? base.revision) !== rev
   const allCameras = useMemo(
     () =>
       zones.map((z) => {
-        if (entries[z]?.current?.camera) return entries[z]!.current!.camera
-        if (rev !== base.revision || !original[z]) {
+        const saved = approvedCapture(entries[z], z)
+        if (saved) return saved.camera
+        if (!original[z]) {
           try {
             return shot(project, z, height)
           } catch {
@@ -221,18 +233,12 @@ export function PhotoTour({
   )
   const point = activeCapture?.camera ?? allCameras.find((c) => c.id === id) ?? camera(id, project)
   const primaryLink = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
-  const plan = activeCapture?.plan ?? (rev !== base.revision ? floorPlan(build(project.config, project.doorWidths, project.mirrored, layout.builtIns)) : baseline)
-  const fallbackUrl = rev === base.revision ? original[id] : undefined
-  const src = useImage(fallbackUrl, activeCapture)
+  const plan = activeCapture?.plan ?? (original[id] ? baseline : floorPlan(build(project.config, project.doorWidths, project.mirrored, layout.builtIns)))
+  const src = useImage(original[id], activeCapture)
   const adjKey = `${rev}:${primaryLink}:${height}`
-  const adjCap = entries[primaryLink]?.current ?? liveShots[adjKey]
-  const adjacent = useImage(rev === base.revision ? original[primaryLink] : undefined, adjCap)
-  const needAutoLive =
-    loaded &&
-    !draft &&
-    !entryMatchesRev &&
-    !liveCap &&
-    (rev !== base.revision || !original[id])
+  const adjCap = approvedCapture(entries[primaryLink], primaryLink) ?? (original[primaryLink] ? undefined : liveShots[adjKey])
+  const adjacent = useImage(original[primaryLink], adjCap)
+  const needAutoLive = loaded && !draft && !approved && !original[id] && !liveCap
 
   // Retain the last requested destination while the panorama is crossfading.
   const queued = useRef<Zone | null>(null)
@@ -309,7 +315,7 @@ export function PhotoTour({
       v.destroy()
     }
   }, [])
-  // Strategy 1: instantly capture user's actual 3D furniture & finishes in 360° whenever no matching Blender shot exists.
+  // A temporary live capture is only allowed when no photograph is available.
   useEffect(() => {
     if (!needAutoLive) return
     let active = true
@@ -319,7 +325,7 @@ export function PhotoTour({
         if (!active) return
         const fullCap = await blobToCapture(cap.blob, cap.width, project, id, cap.camera)
         if (!active) return
-        setLiveShots((prev) => ({ ...prev, [liveKey]: fullCap }))
+        setLiveShots((prev) => ({ ...prev, [liveKey]: { ...fullCap, source: 'live3d' } }))
       })
       .catch(() => {
         if (active) {
@@ -332,23 +338,6 @@ export function PhotoTour({
       active = false
     }
   }, [needAutoLive, liveKey, project, id, height])
-  // Strategy 3: when local Blender GPU server is running, silently upgrade active live preview to Cycles + OUTLOOK.
-  useEffect(() => {
-    if (
-      !loaded ||
-      !blenderOk ||
-      blenderBusy ||
-      saving ||
-      draft ||
-      entryMatchesRev ||
-      !usingLiveCapture ||
-      navigator.webdriver ||
-      autoAttempted.current.has(liveKey)
-    )
-      return
-    autoAttempted.current.add(liveKey)
-    void runBlenderRender([id], '4k')
-  }, [loaded, blenderOk, blenderBusy, saving, draft, entryMatchesRev, usingLiveCapture, liveKey, id])
   useEffect(() => {
     if (!loaded || !src) return
     const v = viewer.current!
@@ -432,7 +421,7 @@ export function PhotoTour({
     }
   }
   async function runBlenderRender(targetZones: Zone[], quality: '2k' | '4k') {
-    if (!blenderOk || blenderBusy) return
+    if (!loaded || !blenderOk || blenderBusy || saving || draft) return
     setBlenderBusy(true)
     warn('')
     setRenderMsg(`Blender Cycles 준비 중 (${targetZones.length}개 공간)...`)
@@ -445,7 +434,7 @@ export function PhotoTour({
         }
         if (st.total) {
           const zLabel = st.currentZone ? zoneNames[st.currentZone] : ''
-          setRenderMsg(`Blender 초실사 렌더링 중 · ${st.done ?? 0}/${st.total} (${zLabel})`)
+          setRenderMsg(`Blender 참고 렌더링 중 · ${st.done ?? 0}/${st.total} (${zLabel})`)
         }
       } catch {
         // Ignore transient poll errors while Blender runs.
@@ -470,14 +459,14 @@ export function PhotoTour({
         const blob = dataUrlToBlob(item.dataUrl)
         const cam = shot(project, item.id, height)
         const cap = await blobToCapture(blob, item.width, project, item.id, cam)
-        const nextEntry: Entry = { current: cap, previous: nextEntries[item.id]?.current }
+        const nextEntry: Entry = { ...nextEntries[item.id], candidate: { ...cap, source: 'blender' } }
         await saveTour(key(item.id), nextEntry)
         nextEntries[item.id] = nextEntry
       }
       update(nextEntries)
-      edit(false)
+      edit(true)
       preview(undefined)
-      warn('')
+      warn('참고 렌더를 저장했어요. 기존 VR 이미지는 그대로 유지됩니다.')
     } catch (err) {
       warn((err as Error).message || 'Blender 렌더링에 실패했어요.')
     } finally {
@@ -511,15 +500,12 @@ export function PhotoTour({
   }
   const headingStatus = draft
     ? '검수 대기'
-    : entryMatchesRev
-      ? '등록 이미지 · ' + layout.name
+    : approved
+      ? (approved.source === 'blender' ? '등록 이미지 · Blender' : approved.source === 'imported' ? '등록 이미지 · 사용자 승인' : '등록 이미지 · 출처 미확인') +
+        (stale ? ' · 갱신 필요' : ' · ' + layout.name)
       : usingLiveCapture
-        ? rev !== base.revision
-          ? '실시간 360° · 갱신 필요'
-          : '실시간 360° · ' + layout.name
-        : stale
-          ? '갱신 필요 · ' + (entry?.current ? '이전 배치' : '기본 시안 A')
-          : 'Blender · ' + layout.name
+        ? '실시간 360° · 임시 3D'
+        : 'Blender · 기본 시안 A' + (stale ? ' · 갱신 필요' : '')
   return (
     <dialog
       className="photoTour"
@@ -566,9 +552,9 @@ export function PhotoTour({
             <div className="tourTools tourGlass">
               {blenderOk && (
                 <button
-                  disabled={blenderBusy}
-                  aria-label="Blender 초실사 렌더"
-                  title="현재 방 Blender 초실사 렌더 (4K)"
+                  disabled={!loaded || blenderBusy || saving || !!draft}
+                  aria-label="Blender 참고 렌더"
+                  title="현재 방 Blender 참고 렌더 (4K)"
                   onClick={() => runBlenderRender([id], '4k')}
                 >
                   <Sparkles />
@@ -665,9 +651,9 @@ export function PhotoTour({
                 <div className="vr-rooms">
                   {zones.map((z) => {
                     const thumb =
-                      entries[z]?.current?.thumbnail ??
-                      liveShots[`${rev}:${z}:${height}`]?.thumbnail ??
-                      original[z]
+                      approvedCapture(entries[z], z)?.thumbnail ??
+                      original[z] ??
+                      liveShots[`${rev}:${z}:${height}`]?.thumbnail
                     return (
                       <button key={z} aria-pressed={id === z} onClick={() => go(z)}>
                         {thumb ? (
@@ -704,10 +690,10 @@ export function PhotoTour({
                 </div>
                 <p>
                   {usingLiveCapture
-                    ? '현재 배치를 실시간 360°로 보여주고 있어요. 아래 버튼으로 Blender 초실사로 바꿀 수 있어요.'
+                    ? '등록 이미지가 없어 임시 3D 화면을 표시해요. 실사 파노라마를 등록해 주세요.'
                     : stale
-                      ? '현재 시안과 배치가 달라요. 새 파노라마를 등록해 주세요.'
-                      : '현재 시안과 연결된 이미지예요.'}
+                      ? '현재 배치와 다를 수 있어요. 기존 이미지는 유지하며 새 파노라마는 직접 승인할 때만 교체합니다.'
+                      : '현재 시안과 연결된 이미지예요. 새 참고 렌더가 자동으로 교체하지 않아요.'}
                 </p>
                 <small>
                   {activeCapture?.width ?? 4096} × {(activeCapture?.width ?? 4096) / 2} px · 눈높이 {point.height} mm
@@ -730,21 +716,21 @@ export function PhotoTour({
                       onClick={() => runBlenderRender([id], '2k')}
                     >
                       <Sparkles />
-                      현재 방 Blender 빠른 렌더 (2K)
+                      현재 방 Blender 참고 렌더 (2K)
                     </button>
                     <button
                       disabled={saving || blenderBusy}
                       onClick={() => runBlenderRender([id], '4k')}
                     >
                       <Sparkles />
-                      현재 방 Blender 초실사 렌더 (4K)
+                      현재 방 Blender 참고 렌더 (4K)
                     </button>
                     <button
                       disabled={saving || blenderBusy}
                       onClick={() => runBlenderRender([...zones], '4k')}
                     >
                       <Sparkles />
-                      전 공간(7개) Blender 일괄 렌더 (4K)
+                      전 공간(7개) Blender 참고 렌더 (4K)
                     </button>
                   </>
                 )}
@@ -815,10 +801,26 @@ export function PhotoTour({
                     }}
                   />
                 </label>
+                {entry?.candidate && (
+                  <button
+                    disabled={saving || blenderBusy}
+                    onClick={() => { preview(entry.candidate); edit(false); warn('') }}
+                  >
+                    <Eye /> Blender 참고 이미지 검토
+                  </button>
+                )}
+                {entry?.current && !approved && (
+                  <button
+                    disabled={saving || blenderBusy}
+                    onClick={() => { preview({ ...entry.current!, source: 'legacy' }); edit(false); warn('') }}
+                  >
+                    <Eye /> 기존 등록 이미지 검토
+                  </button>
+                )}
                 {entry?.current && (
                   <button
                     disabled={saving || blenderBusy}
-                    onClick={() => save({ current: entry.previous, previous: entry.current })}
+                    onClick={() => save({ ...entry, current: entry.previous ? { ...entry.previous, source: entry.previous.source ?? 'legacy' } : undefined, previous: entry.current })}
                   >
                     <RefreshCw />
                     {entry.previous ? '이전 이미지 복원' : '기본 이미지 복원'}
@@ -827,7 +829,7 @@ export function PhotoTour({
                 {!entry?.current && entry?.previous && (
                   <button
                     disabled={saving || blenderBusy}
-                    onClick={() => save({ current: entry.previous })}
+                    onClick={() => save({ ...entry, current: { ...entry.previous!, source: entry.previous!.source ?? 'legacy' }, previous: undefined })}
                   >
                     등록 이미지 복원
                   </button>
@@ -842,7 +844,7 @@ export function PhotoTour({
                 </button>
                 <button
                   disabled={saving || loading || broken}
-                  onClick={() => save({ current: draft, previous: entry?.current })}
+                  onClick={() => save({ ...entry, current: draft, previous: draft.image === entry?.current?.image ? entry?.previous : entry?.current, candidate: draft.image === entry?.candidate?.image ? undefined : entry?.candidate })}
                 >
                   <Check />
                   현재 시안으로 등록
