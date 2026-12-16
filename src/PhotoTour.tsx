@@ -122,7 +122,7 @@ async function blobToCapture(
       camera: point,
       rev: revision(project),
       image: blob,
-      width,
+      width: width || img.naturalWidth,
       other: shot(project, nextZone, point.height),
       thumbnail: thumbnail(img, point.yaw),
     }
@@ -192,6 +192,8 @@ export function PhotoTour({
     [map, showMap] = useState(true)
   const [loaded, found] = useState(false)
   const [entries, update] = useState<Partial<Record<Zone, Entry>>>({}),
+    [artifactShots, setArtifactShots] = useState<Partial<Record<Zone, Capture>>>({}),
+    [artifactsChecked, setArtifactsChecked] = useState(false),
     [liveShots, setLiveShots] = useState<Record<string, Capture>>({}),
     [draft, preview] = useState<Capture>()
   const [broken, fail] = useState(false),
@@ -211,16 +213,18 @@ export function PhotoTour({
   const liveCap = liveShots[liveKey]
   const entry = entries[id]
   const approved = approvedCapture(entry, id)
-  // Revision changes mark a photograph stale; they must never replace it.
-  const activeCapture = draft ?? approved ?? (original[id] ? undefined : liveCap)
-  const usingLiveCapture = !draft && !approved && !original[id] && !!liveCap
+  const localArtifact = rev !== base.revision ? artifactShots[id] : undefined
+  // Revision changes mark a photograph stale; they must never replace an approved image.
+  const activeCapture = draft ?? approved ?? localArtifact ?? (original[id] ? undefined : liveCap)
+  const usingLocalArtifact = !draft && !approved && !!localArtifact
+  const usingLiveCapture = !draft && !approved && !localArtifact && !original[id] && !!liveCap
   const stale = (activeCapture?.rev ?? base.revision) !== rev
   const allCameras = useMemo(
     () =>
       zones.map((z) => {
-        const saved = approvedCapture(entries[z], z)
+        const saved = approvedCapture(entries[z], z) ?? (rev !== base.revision ? artifactShots[z] : undefined)
         if (saved) return saved.camera
-        if (!original[z]) {
+        if (!original[z] || rev !== base.revision) {
           try {
             return shot(project, z, height)
           } catch {
@@ -229,16 +233,26 @@ export function PhotoTour({
         }
         return camera(z, project)
       }),
-    [entries, project, rev, height],
+    [entries, artifactShots, project, rev, height],
   )
   const point = activeCapture?.camera ?? allCameras.find((c) => c.id === id) ?? camera(id, project)
   const primaryLink = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
   const plan = activeCapture?.plan ?? (original[id] ? baseline : floorPlan(build(project.config, project.doorWidths, project.mirrored, layout.builtIns)))
   const src = useImage(original[id], activeCapture)
   const adjKey = `${rev}:${primaryLink}:${height}`
-  const adjCap = approvedCapture(entries[primaryLink], primaryLink) ?? (original[primaryLink] ? undefined : liveShots[adjKey])
+  const adjCap =
+    approvedCapture(entries[primaryLink], primaryLink) ??
+    (rev !== base.revision ? artifactShots[primaryLink] : undefined) ??
+    (original[primaryLink] ? undefined : liveShots[adjKey])
   const adjacent = useImage(original[primaryLink], adjCap)
-  const needAutoLive = loaded && !draft && !approved && !original[id] && !liveCap
+  const needAutoLive =
+    loaded &&
+    (rev === base.revision || artifactsChecked) &&
+    !draft &&
+    !approved &&
+    !localArtifact &&
+    !original[id] &&
+    !liveCap
 
   // Retain the last requested destination while the panorama is crossfading.
   const queued = useRef<Zone | null>(null)
@@ -292,6 +306,46 @@ export function PhotoTour({
     }
   }, [])
   useEffect(() => {
+    if (rev === base.revision) {
+      setArtifactsChecked(true)
+      return
+    }
+    let active = true
+    setArtifactsChecked(false)
+    fetch('/api/render-tour/artifacts')
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        async (
+          data: {
+            ok?: boolean
+            revision?: string
+            results?: { id: Zone; width: number; dataUrl: string }[]
+          } | null,
+        ) => {
+          if (!active || !data?.ok || !data.results?.length) return
+          const loadedCaps: Partial<Record<Zone, Capture>> = {}
+          for (const item of data.results) {
+            try {
+              const blob = dataUrlToBlob(item.dataUrl)
+              const cam = shot(project, item.id, height)
+              const cap = await blobToCapture(blob, item.width, project, item.id, cam)
+              loadedCaps[item.id] = { ...cap, rev: data.revision || cap.rev, source: 'blender' }
+            } catch {
+              // Skip invalid room artifact while preserving valid rooms.
+            }
+          }
+          if (active) setArtifactShots(loadedCaps)
+        },
+      )
+      .catch(() => {})
+      .finally(() => {
+        if (active) setArtifactsChecked(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [rev])
+  useEffect(() => {
     const root = host.current!
     const v = (viewer.current = new Viewer({
       container: root,
@@ -338,8 +392,9 @@ export function PhotoTour({
       active = false
     }
   }, [needAutoLive, liveKey, project, id, height])
+  const readyToDisplay = loaded && (!!approved || !!draft || artifactsChecked)
   useEffect(() => {
-    if (!loaded || !src) return
+    if (!readyToDisplay || !src) return
     const v = viewer.current!
     let active = true
     wait(true)
@@ -363,7 +418,7 @@ export function PhotoTour({
     return () => {
       active = false
     }
-  }, [src, point, loaded])
+  }, [src, point, readyToDisplay])
   useEffect(() => {
     if (loading || !adjacent) return
     if ((adjCap?.width ?? 4096) > 4096 && window.innerWidth < 800) return
@@ -455,6 +510,7 @@ export function PhotoTour({
         throw new Error(json.error || 'Blender 렌더링 결과를 받지 못했어요.')
       }
       const nextEntries: Partial<Record<Zone, Entry>> = { ...entries }
+      const nextArtifacts: Partial<Record<Zone, Capture>> = { ...artifactShots }
       for (const item of json.results) {
         const blob = dataUrlToBlob(item.dataUrl)
         const cam = shot(project, item.id, height)
@@ -462,8 +518,10 @@ export function PhotoTour({
         const nextEntry: Entry = { ...nextEntries[item.id], candidate: { ...cap, source: 'blender' } }
         await saveTour(key(item.id), nextEntry)
         nextEntries[item.id] = nextEntry
+        nextArtifacts[item.id] = { ...cap, source: 'blender' }
       }
       update(nextEntries)
+      setArtifactShots(nextArtifacts)
       edit(true)
       preview(undefined)
       warn('참고 렌더를 저장했어요. 기존 VR 이미지는 그대로 유지됩니다.')
@@ -503,9 +561,11 @@ export function PhotoTour({
     : approved
       ? (approved.source === 'blender' ? '등록 이미지 · Blender' : approved.source === 'imported' ? '등록 이미지 · 사용자 승인' : '등록 이미지 · 출처 미확인') +
         (stale ? ' · 갱신 필요' : ' · ' + layout.name)
-      : usingLiveCapture
-        ? '실시간 360° · 임시 3D'
-        : 'Blender · 기본 시안 A' + (stale ? ' · 갱신 필요' : '')
+      : usingLocalArtifact
+        ? 'Blender Cycles · ' + layout.name + (stale ? ' · 갱신 필요' : '')
+        : usingLiveCapture
+          ? '실시간 360° · 임시 3D'
+          : 'Blender · 기본 시안 A' + (stale ? ' · 갱신 필요' : '')
   return (
     <dialog
       className="photoTour"
@@ -652,6 +712,7 @@ export function PhotoTour({
                   {zones.map((z) => {
                     const thumb =
                       approvedCapture(entries[z], z)?.thumbnail ??
+                      (rev !== base.revision ? artifactShots[z]?.thumbnail : undefined) ??
                       original[z] ??
                       liveShots[`${rev}:${z}:${height}`]?.thumbnail
                     return (

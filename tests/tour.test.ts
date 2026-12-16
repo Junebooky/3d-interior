@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as T from 'three'
 import { furniture } from '../src/geometry.ts'
 import { initial, parse, flipProject } from '../src/project.ts'
@@ -82,4 +84,35 @@ test('offline render detail keeps the editor model envelope and increases mesh d
     assert.ok(vertices(render) >= vertices(ordinary), f.kind)
   }
   assert.ok(detailed > 0)
+})
+
+test('high-detail catalog GLB assets exist and have valid glTF binary headers', () => {
+  const kinds = [
+    'homeWardrobe1',
+    'homeWardrobe2',
+    'homeSofa',
+    'homeFridge',
+    'homeRecycleBin',
+    'homeWasherTower',
+    'homeBed',
+    'homeGamingDesk',
+    'chair',
+    'homeDishwasher',
+    'homeAirPurifier',
+    'rug',
+    'homeTv',
+    'homeTvStand',
+    'homeSpeaker',
+    'homeShelf',
+    'homeMiniFridge',
+    'homeUmbrellaStand',
+    'homeLiftTable',
+    'homeFloorLamp',
+  ]
+  for (const kind of kinds) {
+    const file = resolve('model/assets/furniture', `${kind}.glb`)
+    assert.ok(existsSync(file), `missing GLB asset: ${kind}`)
+    const header = readFileSync(file).subarray(0, 4).toString('ascii')
+    assert.equal(header, 'glTF', `invalid GLB magic for ${kind}`)
+  }
 })

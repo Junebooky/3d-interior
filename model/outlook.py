@@ -7,6 +7,7 @@ def exterior(s, out, shot):
     # Hold the exact indoor silhouette, including balcony rails. Every camera
     # sees the same three-dimensional streets, trees and apartment facades.
     original=out/(shot['id']+'.jpg')
+    if not original.exists(): original=out/(shot['id']+'.png')
     if not original.exists(): raise FileNotFoundError(original)
     for o in s.objects:
         if o.type=='LIGHT':o.hide_render=True

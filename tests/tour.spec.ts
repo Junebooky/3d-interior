@@ -141,3 +141,53 @@ test('approved panorama survives a stale revision and a Blender reference render
   await expect(button('Blender 참고 이미지 검토')).toBeVisible()
   expect(renders).toBe(1)
 })
+
+test('custom layout loads pre-rendered Blender Cycles artifacts across rooms while preserving user approvals', async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const livingB64 = readFileSync(resolve('src/panoramas/living.jpg')).toString('base64')
+  const kitchenB64 = readFileSync(resolve('src/panoramas/kitchen.jpg')).toString('base64')
+  await page.route('**/api/render-tour/artifacts', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        revision: '',
+        results: [
+          { id: 'living', width: 4096, dataUrl: 'data:image/jpeg;base64,' + kitchenB64 },
+          { id: 'master', width: 4096, dataUrl: 'data:image/jpeg;base64,' + livingB64 },
+          { id: 'bath', width: 4096, dataUrl: 'data:image/jpeg;base64,' + kitchenB64 },
+        ],
+      },
+    }),
+  )
+
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
+  const dialog = page.locator('.photoTour')
+  const heading = dialog.locator('.tourHeading')
+  const ready = () =>
+    expect(dialog.locator('.tourFrame')).toHaveAttribute('aria-busy', 'false', { timeout: 20000 })
+
+  // Add a user furniture item via UI so rev !== base.revision
+  await expect(page.locator('.status')).toHaveText('저장됨', { timeout: 20000 })
+  await button('가구').click()
+  await page.locator('.home-catalog button').first().click()
+  await expect(page.locator('.status')).toHaveText('저장됨', { timeout: 20000 })
+
+  await button('실사 VR').click()
+  await ready()
+  await expect(heading).toContainText('Blender Cycles ·')
+  // Navigating to master bedroom uses the pre-rendered Blender Cycles artifact rather than temporary live 3D
+  await dialog.getByRole('button', { name: '안방', exact: true }).click()
+  await expect(heading.locator('strong')).toHaveText('안방', { timeout: 15000 })
+  await ready()
+  await expect(heading).toContainText('Blender Cycles ·')
+
+  // User-approved panorama still takes strict precedence over pre-rendered artifacts
+  await button('이미지 관리').click()
+  await dialog.locator('input[type=file]').setInputFiles(resolve('src/panoramas/living.jpg'))
+  await ready()
+  await button('현재 시안으로 등록').click()
+  await expect(heading).toContainText('등록 이미지 · 사용자 승인')
+})

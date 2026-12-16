@@ -45,7 +45,10 @@
 
 - 거실 소파의 기존 3분할 디자인은 유지하고 렌더 전용 쿠션에 3D 봉제선과 얕은 굴곡을 추가합니다. 웹 편집기에서는 이전 형상을 유지합니다.
 - 가구 부품의 로컬 미터 단위 좌표를 전달하여 회전한 가구에서도 질감 방향을 유지할 수 있게 합니다. TV 화면, 도장 표면, 유리 선반 등 부품별 재질을 분리합니다.
-- `model/material_maps.py`는 가죽·패브릭·오크 각각의 512×512 알베도(명암), 거칠기, 높이 PNG를 로컬에서 생성합니다. 이 파일들은 사진이나 실제 제품 스캔이 아닌 절차적 재질입니다. `artifacts/tour/material-maps/v1`에 저장되며, 검수한 사용자 이미지 맵(`model/assets/materials/<material>/albedo.png`, `roughness.png`, `height.png`, 선택적 UV 기반 `normal.png`)이 있으면 우선 사용합니다. 알베도는 JSON 색상에 명암을 곱하며 색상 자체를 교체하지 않습니다.
+- `model/build_furniture_assets.py`는 20종 카탈로그 가구의 고정밀 GLB(`model/assets/furniture/<kind>.glb`)를 생성합니다. JSON 치수·색상·원점/방향 규약(`-Y` 정면, 바닥 중심 `(0,0,0)`)을 유지하며, 웹 편집기 형상은 변경하지 않습니다.
+- `model/material_maps.py`는 가죽·패브릭·러그·오크·벽지·석재 각각의 1024×1024 타일형 알베도(명암), 거칠기, 높이 및 탄젠트 공간 노멀맵 PNG(`v3`)를 로컬에서 생성합니다. 이 파일들은 사진이나 실제 제품 스캔이 아닌 절차적 재질입니다. `artifacts/tour/material-maps/v3`에 저장되며, 검수한 사용자 이미지 맵(`model/assets/materials/<material>/albedo.png`, `roughness.png`, `height.png`, `normal.png`)이 있으면 우선 사용합니다. 알베도는 JSON 색상에 명암을 곱하며 색상 자체를 교체하지 않습니다.
+- `model/tour.py`는 알베도·노멀 보조 OIDN 정밀 디노이즈(`RGB_ALBEDO_NORMAL`), 건축용 이중창 유리(`LightPath` 기반 실내 반사 및 자연광 투과), 거실 석재 아트월·우물천장, 욕실 타일 벽체·바닥·LED 거울장·유리 파티션, 실제 창문 개구부 기준 Nishita 물리 하늘 및 3D 아파트 단지·공원 외경을 단일 패스로 구성합니다.
+- 로컬 개발 서버(`vite`) 실행 중 기본 시안과 다른 사용자 배치에서 별도 승인 이미지가 아직 없을 때, `artifacts/tour/*-tour.jpg`에 사전 렌더링된 Blender Cycles 파노라마가 존재하면 `/api/render-tour/artifacts`를 통해 즉시 표시하며 시안 revision 일치 여부를 상단에 안내합니다. 사용자가 직접 승인·등록한 이미지는 항상 최우선으로 보존됩니다.
 - **이미지 관리 → 현재 방 Blender 최종 렌더(8K)**: 8192×4096, 256샘플, 한 공간씩 촬영합니다. 실제 장비에 따라 처리 시간과 메모리 사용량이 늘어날 수 있습니다.
 - 네이티브 Blender 장면을 저장하여 직접 조명·재질·모델을 검수할 수도 있습니다. 다음 명령은 사용자 JSON이 로컬 프로젝트 폴더에 있을 때 실행합니다.
 

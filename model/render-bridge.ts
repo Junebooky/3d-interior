@@ -94,6 +94,54 @@ export function tourRenderBridge(): Plugin {
         sendJson(res, 200, { available: !!blenderPath, busy, ...progress })
         return
       }
+      if (url === '/api/render-tour/artifacts' && req.method === 'GET') {
+        try {
+          const tourDir = resolve('artifacts/tour')
+          const auditPath = resolve(tourDir, 'asset-audit.json')
+          const camPath = resolve(tourDir, 'camera.json')
+          if (!existsSync(auditPath) || !existsSync(camPath)) {
+            sendJson(res, 200, { ok: false, results: [] })
+            return
+          }
+          const audit = JSON.parse(readFileSync(auditPath, 'utf8')) as { revision?: string }
+          const camDoc = JSON.parse(readFileSync(camPath, 'utf8')) as { revision?: string; layoutId?: string }
+          const results: { id: Zone; width: number; dataUrl: string }[] = []
+          for (const z of allZones) {
+            const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
+            const plainJpg = resolve(tourDir, `${z}.jpg`)
+            const winPng = resolve(tourDir, `${z}-window.png`)
+            const rawPng = resolve(tourDir, `${z}.png`)
+            if (existsSync(tourJpg)) {
+              results.push({
+                id: z,
+                width: 0,
+                dataUrl: 'data:image/jpeg;base64,' + readFileSync(tourJpg).toString('base64'),
+              })
+            } else if (existsSync(plainJpg)) {
+              results.push({
+                id: z,
+                width: 0,
+                dataUrl: 'data:image/jpeg;base64,' + readFileSync(plainJpg).toString('base64'),
+              })
+            } else if (existsSync(winPng)) {
+              const dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
+              results.push({ id: z, width: 0, dataUrl })
+            } else if (existsSync(rawPng)) {
+              const dataUrl = await pngToJpegBase64(rawPng, tourJpg, 93)
+              results.push({ id: z, width: 0, dataUrl })
+            }
+          }
+          sendJson(res, 200, {
+            ok: results.length > 0,
+            revision: audit.revision ?? camDoc.revision ?? '',
+            layoutId: camDoc.layoutId ?? '',
+            results,
+          })
+        } catch {
+          sendJson(res, 200, { ok: false, results: [] })
+        }
+        return
+      }
       if (url === '/api/render-tour' && req.method === 'POST') {
         const blenderPath = findBlender()
         if (!blenderPath) {
@@ -155,10 +203,10 @@ export function tourRenderBridge(): Plugin {
           const results: { id: Zone; width: number; dataUrl: string }[] = []
           for (const z of targetZones) {
             const pngPath = resolve(tourDir, `${z}.png`)
-            const jpgPath = resolve(tourDir, `${z}.jpg`)
+            const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
             if (!existsSync(pngPath)) continue
-            let dataUrl = await pngToJpegBase64(pngPath, jpgPath, 93)
-            if (WINDOW_ROOMS.has(z)) {
+            let dataUrl = await pngToJpegBase64(pngPath, tourJpg, 93)
+            if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(z)) {
               progress = { done: results.length, total: targetZones.length, currentZone: z }
               await runBlender(blenderPath, {
                 WIDTH: String(width),
@@ -166,7 +214,6 @@ export function tourRenderBridge(): Plugin {
                 OUTLOOK: '1',
               })
               const winPng = resolve(tourDir, `${z}-window.png`)
-              const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
               if (existsSync(winPng)) dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
             }
             results.push({ id: z, width, dataUrl })
