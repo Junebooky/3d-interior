@@ -1484,6 +1484,7 @@ export function furniture(f: Item) {
         trim = shade(C, 0.92),
         labels = ['PLASTIC', 'VINYL', 'PAPER'] as const
       const binFront = (label: (typeof labels)[number]) => {
+        if (typeof document === 'undefined') return null
         const canvas = document.createElement('canvas')
         canvas.width = 160
         canvas.height = 120
@@ -1792,7 +1793,7 @@ export function furniture(f: Item) {
     default:
       add(0, 0, 0, 1, 1, 1, C)
   }
-  if (f.kind === 'homeTv') return root
+  if (f.kind === 'homeTv' || typeof document === 'undefined') return root
   const a = document.createElement('canvas')
   a.width = a.height = 128
   const ctx = a.getContext('2d')!

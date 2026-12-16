@@ -1,0 +1,1 @@
+{"units":"mm","origin":"plan NW, right +X, down +Y, up +Z; yaw clockwise from north","cameras":[{"id":"living","x":4550,"y":4650,"height":1600,"yaw":169,"pitch":-9,"fov":74,"links":["kitchen"]},{"id":"kitchen","x":5470,"y":3060,"height":1600,"yaw":-16,"pitch":-9,"fov":74,"links":["living"]}],"revision":"56-v1-22ef73ff-9743a783","planRevision":"56A-4","name":"시안 A"}

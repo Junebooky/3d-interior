@@ -1,0 +1,65 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import * as T from 'three'
+import { build } from '../src/architecture.ts'
+import { initial, parse, itemZ } from '../src/project.ts'
+import { furniture } from '../src/geometry.ts'
+import { shot, revision, zones } from '../src/tour-data.ts'
+const arg = process.argv[2]
+const project = arg && arg !== '-' ? parse(readFileSync(arg, 'utf8')) : initial()
+const layout = project.layouts[project.active]
+const house = build(project.config, project.doorWidths, project.mirrored, layout.builtIns)
+const target = 'artifacts/tour'
+mkdirSync(target, { recursive: true })
+const save = (name: string, data: unknown) =>
+  writeFileSync(target + '/' + name + '.json', JSON.stringify(data))
+const cameras = zones.map((id) => shot(project, id, Number(process.argv[3] ?? 1600)))
+save('camera', {
+  units: 'mm',
+  origin: 'plan NW, right +X, down +Y, up +Z; yaw clockwise from north',
+  cameras,
+  revision: revision(project),
+  planRevision: project.planRevision,
+  layoutId: layout.id,
+  name: layout.name,
+})
+save('shell', { ...house, style: layout.style })
+const meshes: unknown[] = []
+save(
+  'furniture',
+  layout.items.map(({ image, model, ...f }, i) => {
+    if (image) {
+      const ext = image.slice(11, image.indexOf(';'))
+      writeFileSync(target + '/reference-' + i + '.' + ext, Buffer.from(image.split(',')[1], 'base64'))
+    }
+    if (model) {
+      writeFileSync(target + '/custom-' + i + '.glb', Buffer.from(model.split(',')[1], 'base64'))
+      return { ...f, custom: 'custom-' + i + '.glb' }
+    }
+    const root = furniture(f)
+    root.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)
+    root.rotation.y = (-f.a * Math.PI) / 180
+    root.updateMatrixWorld(true)
+    root.traverseVisible((o) => {
+      if (!(o instanceof T.Mesh)) return
+      const pos = o.geometry.attributes.position,
+        verts = []
+      const m = Array.isArray(o.material) ? o.material[0] : o.material
+      for (let j = 0; j < pos.count; j++) {
+        const v = new T.Vector3().fromBufferAttribute(pos, j).applyMatrix4(o.matrixWorld)
+        verts.push([v.x, -v.z, v.y].map((n) => +n.toFixed(6)))
+      }
+      meshes.push({
+        item: i,
+        verts,
+        index: o.geometry.index ? Array.from(o.geometry.index.array) : null,
+        color: '#' + m.color.getHexString(),
+        rough: m.roughness,
+        metal: m.metalness,
+        opacity: m.opacity,
+      })
+    })
+    return f
+  }),
+)
+save('meshes', meshes)
+console.log(revision(project), cameras)

@@ -1,0 +1,221 @@
+"""Offline Cycles interior capture. Input from tour.ts. No editor geometry is written back."""
+import bpy, math, os, random, json
+from mathutils import Vector
+from pathlib import Path
+root = Path(__file__).resolve().parent
+out = root.parent/'artifacts/tour'
+load = lambda name: json.loads((out/(name+'.json')).read_text())
+house, shots, items = load('shell'), load('camera')['cameras'], load('furniture')
+style = house['style']
+palette = json.loads((root/'palette.json').read_text())
+palette.update({k:style[k] for k in ('wall','oak','ceiling')})
+bpy.ops.wm.read_factory_settings(use_empty=True)
+s = bpy.context.scene
+s.render.engine='CYCLES'
+s.cycles.samples=int(os.getenv('SAMPLES','24'))
+s.cycles.max_bounces=7
+s.cycles.diffuse_bounces=4
+s.cycles.sample_clamp_indirect=4
+s.cycles.use_denoising=os.getenv('DENOISE','0')=='1'
+s.cycles.adaptive_threshold=.05
+s.render.resolution_percentage=100
+s.render.resolution_x=W=int(os.getenv('WIDTH','4096'))
+s.render.resolution_y=W//2
+s.render.image_settings.file_format='PNG'
+s.render.image_settings.color_mode='RGB'
+s.view_settings.view_transform='AgX'
+s.view_settings.look='AgX - Medium High Contrast'
+s.world=bpy.data.worlds.new('Daylight')
+s.world.use_nodes=True
+bg=s.world.node_tree.nodes['Background']
+bg.inputs[0].default_value=(.56,.75,1,1)
+bg.inputs[1].default_value=1.45
+random.seed(51)
+mats={}
+def linear(c):
+    return [((int(c[i:i+2],16)/255+.055)/1.055)**2.4 for i in (1,3,5)]
+def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
+    key=(c,kind,rough,metal,alpha,glow)
+    if key in mats: return mats[key]
+    m=mats[key]=bpy.data.materials.new(kind+c)
+    m.use_nodes=True
+    n=m.node_tree.nodes; link=m.node_tree.links.new
+    shader=n['Principled BSDF']
+    color=linear(c)
+    shader.inputs['Base Color'].default_value=(*color,1)
+    shader.inputs['Roughness'].default_value=rough
+    shader.inputs['Metallic'].default_value=metal
+    shader.inputs['Alpha'].default_value=alpha
+    if glow:
+        shader.inputs['Emission Color'].default_value=(*color,1)
+        shader.inputs['Emission Strength'].default_value=glow
+    wood=kind in ['oak','walnut','trim']
+    if wood or kind in ['wall','stone','tile','leather','cloth']:
+        xyz=n.new('ShaderNodeTexCoord')
+        vec=n.new('ShaderNodeVectorMath')
+        vec.operation='MULTIPLY'
+        vec.inputs[1].default_value=(78,4,10) if kind=='oak' else (35,35,3) if wood else (305,)*3
+        link(xyz.outputs['Object'],vec.inputs[0])
+        tex=n.new('ShaderNodeTexNoise')
+        link(vec.outputs[0],tex.inputs[0])
+        tex.inputs['Scale'].default_value=1
+        tex.inputs['Detail'].default_value=4
+        tex.inputs['Distortion'].default_value=.38 if wood else .1
+        ramp=n.new('ShaderNodeValToRGB')
+        contrast=.38 if wood else .42 if kind=='stone' else .10
+        for elem,pos,mul in zip(ramp.color_ramp.elements,[.25,.75],[1-contrast,1+contrast*.65]):
+            elem.position=pos
+            elem.color=(*(v*mul for v in color),1)
+        link(tex.outputs[0],ramp.inputs[0])
+        link(ramp.outputs[0],shader.inputs['Base Color'])
+        bump=n.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value=.18
+        bump.inputs['Distance'].default_value=.00065
+        link(tex.outputs[0],bump.inputs['Height'])
+        link(bump.outputs[0],shader.inputs['Normal'])
+    return m
+def mesh(name,verts,faces,mat):
+    data=bpy.data.meshes.new(name)
+    data.from_pydata(verts,[],faces)
+    data.materials.append(mat)
+    obj=bpy.data.objects.new(name,data)
+    s.collection.objects.link(obj)
+    return obj
+faces=[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+def box(name,x,y,z,w,d,h,mat,bevel=0,angle=0,rounding=False):
+    if rounding:
+        verts=[(w*.5*math.cos(i*math.pi/16),d*.5*math.sin(i*math.pi/16),k*h/2) for k in (-1,1) for i in range(32)]
+        polygons=[tuple(range(31,-1,-1)),tuple(range(32,64))]+[(i,(i+1)%32,(i+1)%32+32,i+32) for i in range(32)]
+    else:
+        verts=[(u*w/2,v*d/2,k*h/2) for k in (-1,1) for u,v in ((-1,-1),(1,-1),(1,1),(-1,1))]
+        polygons=faces
+    o=mesh(name,verts,polygons,mat)
+    o.location=(x,-y,z+h/2)
+    o.rotation_euler.z=-math.radians(angle)
+    if bevel:
+        b=o.modifiers.new('Edge','BEVEL')
+        b.width=min(bevel,min(w,d,h)*.18)
+        b.segments=3
+        b.harden_normals=True
+    return o
+def part(p):
+    name=p['id']; k=p['mat']
+    sf=style.get('surfaces',{}).get(name,{})
+    c=sf.get('color') or style['overrides'].get(name) or p.get('color') or palette[k]
+    x,y,z,w,d,h=[p[t]/1000 for t in ['x','y','z','w','d','h']]
+    if p['role']=='slider': return
+    if p['role']=='wall' or k=='wall':
+        if w>d: w-=.0012
+        else: d-=.0012
+    if name=='fridge-upper.box': w-=.001
+    if p['role']=='floor' and k=='oak':
+        box(name,x,y,-.086,w,d,.08,material('#8d7762'))
+        u=x-w/2
+        while u<x+w/2-.0005:
+            a=min(.148,x+w/2-u)
+            v=y-d/2
+            while v<y+d/2-.0005:
+                length=min(random.uniform(.28,1.28) if v==y-d/2 else 1.24,y+d/2-v)
+                tint=random.randrange(93,108)/100
+                oak='#'+''.join('%02x'%min(255,round(int(c[j:j+2],16)*tint)) for j in (1,3,5))
+                box(name+'.board',u+a/2,v+length/2,-.006,a-.00036,length-.00036,.006,material(oak,'oak',.30),.00038)
+                v+=length
+            u+=a
+        return
+    if k=='glass': mat=material('#d7e5fa',k,.06,.48,.065)
+    elif k in ['hardware','steel','metal']: mat=material(c,k,.22,.85)
+    elif k=='frame' and p['role']=='frame' and not (sf or name in style['overrides']): mat=material('#ceaa81','trim',.34)
+    else: mat=material(c,k,1-sf['gloss'] if 'gloss' in sf else .29 if k in ['stone','cabinet','tile','china'] else .64)
+    o=box(name,x,y,z,w,d,h,mat,.002 if p['role']!='wall' else .0006,p['a'],p['shape']=='round')
+    if k=='glass': o.visible_shadow=False
+    if name.endswith('.track') and name.startswith('living-s.'):
+        rail=material('#343a43','',.26,.55)
+        for j in range(25):
+            box('outside.bar',x-w/2+(j+.5)*w/25,y+.245,0,.018,.02,1.24,rail,.002)
+        for high in (.24,1.12,1.26): box('outside.rail',x,y+.245,high,w,.05,.036,rail,.004)
+        for sign in (-1,1):
+            hx=x+sign*(w/2-.084)
+            box('handle',hx,y-.101,.95,.026,.05,.18,material('#9fa09e','',.18,.7),.006)
+for p in house['parts']: part(p)
+for i,m in enumerate(load('meshes')):
+    f=items[m['item']]
+    kind={'가죽':'leather','패브릭':'cloth','원목':'walnut'}.get(f['material'],'')
+    mat=material(m['color'],kind,m['rough'],m['metal'],m['opacity'])
+    indices=m['index'] or list(range(len(m['verts'])))
+    obj=mesh(f['kind']+'-'+str(m['item'])+'.'+str(i),m['verts'],[indices[j:j+3] for j in range(0,len(indices),3)],mat)
+    if m['opacity']<.5: obj.visible_shadow=False
+for f in items:
+    if 'custom' not in f: continue
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.ops.import_scene.gltf(filepath=str(out/f['custom']))
+    nodes=bpy.context.selected_objects[:]
+    bounds=[o.matrix_world@Vector(v) for o in nodes if o.type=='MESH' for v in o.bound_box]
+    low,high=[Vector([fn(axis) for axis in zip(*bounds)]) for fn in (min,max)]
+    scale=min(f[k]/1000/max(.000001,dim) for k,dim in zip(('w','d','h'),high-low))
+    group=bpy.data.objects.new('custom',None)
+    s.collection.objects.link(group)
+    for o in nodes:
+        if o.parent is None:
+            o.parent=group
+            o.location-=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
+    group.scale=(scale,)*3
+    group.rotation_euler.z=-math.radians(f['a'])
+    group.location=(f['x']/1000,-f['y']/1000,.015+f.get('z',0)/1000)
+def light(kind,pos,aim,power,size,col):
+    data=bpy.data.lights.new(kind,kind)
+    data.energy=power
+    data.color=col
+    if kind=='SUN': data.angle=size
+    else: data.size=size
+    lamp=bpy.data.objects.new(kind,data)
+    s.collection.objects.link(lamp)
+    lamp.location=pos
+    lamp.rotation_euler=Vector(aim).to_track_quat('-Z','Y').to_euler()
+    return data
+height=house['config']['height']/1000
+angle=math.radians(style['sun']-315)
+light('SUN',(0,0,12),(.28*math.cos(angle)-math.sin(angle),math.cos(angle)+.28*math.sin(angle),-.46),6,.052,(1,.81,.6))
+for r in house['rooms']:
+    x,y=r['x']/1000,r['y']/1000
+    if r['id'] in ['living','kitchen','hall','master','west','east','bath','entry']:
+        temp=style['warm']
+        light('AREA',(x,-y,height-.055),(0,0,-1),style['light']*12,1.08,(1,.96-temp*.26,.92-temp*.53))
+        box('led.rim',x,y,height-.03,.58,.58,.028,material('#c5bfb5'),.003,0,True)
+        box('led',x,y,height-.034,.55,.55,.006,material('#fff3e5',glow=3*style['light']),.002,0,True)
+    if r['id']=='living':
+        win=light('AREA',(x,-y-r['d']/2000-.24,1.15),(0,1,-.24),95,2.9,(.78,.89,1))
+        win.shape='RECTANGLE'; win.size_y=1.86
+    if r['id']=='kitchen':
+        light('AREA',(x,.22,1.66),(0,-1,-.23),48,1,(.78,.89,1))
+# A synthetic skyline, kept outside the measured apartment.
+for side in [-1,1]:
+    for i in range(-9,10):
+        x=i*30+random.uniform(-5,5)
+        y=side*random.uniform(108,188)
+        top=random.uniform(6,29)
+        box('skyline',x,y,-36,16,13,top+36,material('#bcc9d1',glow=.48))
+        for a in (-5.5,-1.8,1.8,5.5):
+            box('balconies',x+a,y-side*6.6,-36,2.95,.5,top+35,material('#7c99af',glow=.66))
+        for a in range(-34,int(top),3):
+            box('ledges',x,y-side*6.7,a,16,.56,1.04,material('#d4d9dc',glow=.44))
+box('green',0,0,-27,600,600,1,material('#648344'))
+camera=bpy.data.cameras.new('360')
+camera.type='PANO'
+camera.panorama_type='EQUIRECTANGULAR'
+cam=bpy.data.objects.new('capture',camera)
+s.collection.objects.link(cam)
+s.camera=cam
+cam.rotation_euler=(math.pi/2,0,0)
+if os.getenv('PASSES')=='1':
+    layer=s.view_layers[0]
+    layer.use_pass_z=True
+    layer.use_pass_cryptomatte_object=True
+    layer.use_pass_cryptomatte_material=True
+    s.render.image_settings.file_format='OPEN_EXR_MULTILAYER'
+    s.render.image_settings.color_depth='32'
+for shot in shots:
+    name=shot['id']
+    if os.getenv('ROOM') and name!=os.getenv('ROOM'): continue
+    cam.location=(shot['x']/1000,-shot['y']/1000,shot['height']/1000)
+    s.render.filepath=str(out/(name+('.exr' if os.getenv('PASSES')=='1' else '.png')))
+    bpy.ops.render.render(write_still=True)

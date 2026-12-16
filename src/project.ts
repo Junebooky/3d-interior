@@ -213,6 +213,7 @@ export function create(kind: Kind): Item {
   }
 }
 export type Layout = {
+  id?: string
   name: string
   items: Item[]
   style: Style
@@ -227,7 +228,7 @@ export type Project = {
   layouts: Layout[]
   active: number
 }
-export const blank = (name = '시안 A'): Layout => ({ name, items: [], style: style() })
+export const blank = (name = '시안 A'): Layout => ({ id: uid(), name, items: [], style: style() })
 export function reflectItem(item: Item, width: number): Item {
   return { ...item, x: width - item.x, a: item.a === 0 ? 0 : -item.a }
 }
@@ -271,6 +272,7 @@ export function initial(): Project {
         ).map(create),
       },
       {
+        id: uid(),
         name: '시안 B · 예시',
         style: style(2),
         items: (
@@ -323,7 +325,10 @@ export function parse(input: string): Project {
   p.config = migrateConfig(p.config, p.planRevision)
   p.planRevision = p.planRevision || '56A-3'
   build(p.config, p.doorWidths)
+  const layoutIds = new Set<string>()
   for (const l of p.layouts) {
+    if (typeof l.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(l.id) || layoutIds.has(l.id)) l.id = uid()
+    layoutIds.add(l.id)
     const s = l.style
     check(s.overrides !== null && typeof s.overrides === 'object' && !Array.isArray(s.overrides))
     check(
