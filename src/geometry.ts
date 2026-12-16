@@ -781,7 +781,7 @@ export function applyFridgeDoors(group: T.Object3D, t: number, maxAngleRad?: num
     if (eased <= 0.01) for (const ring of spk.waves) ring.visible = false
   }
 }
-export function furniture(f: Item) {
+export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
   const root = new T.Group(),
     w = f.w / 1000,
     d = f.d / 1000,
@@ -837,8 +837,8 @@ export function furniture(f: Item) {
       b = H * h,
       c = D * d
     const geo = round
-      ? new T.CylinderGeometry(0.5, 0.5, 1, 24)
-      : new RoundedBoxGeometry(a, b, c, 2, Math.min(radius, a / 2, b / 2, c / 2))
+      ? new T.CylinderGeometry(0.5, 0.5, 1, options.renderDetail ? 48 : 24)
+      : new RoundedBoxGeometry(a, b, c, options.renderDetail ? 5 : 2, Math.min(radius, a / 2, b / 2, c / 2))
     const mesh = new T.Mesh(geo, mat(color, matOpts))
     if (round) mesh.scale.set(a, b, c)
     mesh.position.set(x * w, (z + H / 2) * h, y * d)
