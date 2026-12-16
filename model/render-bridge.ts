@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plugin } from 'vite'
 import { parse } from '../src/project.ts'
-import { zones as allZones, type Zone } from '../src/tour-data.ts'
+import { revision, zones as allZones, type Zone } from '../src/tour-data.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -171,6 +171,9 @@ export function tourRenderBridge(): Plugin {
           }
           if (results.length !== targetZones.length) throw new Error('일부 공간의 렌더 결과가 누락됐어요.')
           const audit = JSON.parse(readFileSync(resolve(tourDir, 'asset-audit.json'), 'utf8'))
+          const count = project.layouts[project.active].items.length
+          if (audit.revision !== revision(project) || audit.expected !== count || audit.rendered !== count)
+            throw new Error('현재 시안과 렌더링 가구 데이터가 일치하지 않아요.')
           sendJson(res, 200, { ok: true, results, audit })
         } catch (err) {
           sendJson(res, 500, { ok: false, error: (err as Error).message || '렌더링 중 오류가 발생했어요.' })
