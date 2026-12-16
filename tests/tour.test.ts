@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import * as T from 'three'
+import { furniture } from '../src/geometry.ts'
 import { initial, parse, flipProject } from '../src/project.ts'
 import { shot, zones, revision } from '../src/tour-data.ts'
 import { build } from '../src/architecture.ts'
@@ -55,4 +57,29 @@ test('legacy and duplicated layout keys migrate once and survive JSON', () => {
   migrated.layouts[1].id = migrated.layouts[0].id
   const fixed = parse(JSON.stringify(migrated))
   assert.notEqual(fixed.layouts[0].id, fixed.layouts[1].id)
+})
+
+test('offline render detail keeps the editor model envelope and increases mesh detail', () => {
+  const layout = initial().layouts[0]
+  let detailed = 0
+  for (const f of layout.items) {
+    const ordinary = furniture(f)
+    const render = furniture(f, { renderDetail: true })
+    const a = new T.Box3().setFromObject(ordinary)
+    const b = new T.Box3().setFromObject(render)
+    for (const axis of ['x', 'y', 'z'] as const) {
+      assert.ok(Math.abs(a.min[axis] - b.min[axis]) <= .001, f.kind + ' min ' + axis)
+      assert.ok(Math.abs(a.max[axis] - b.max[axis]) <= .001, f.kind + ' max ' + axis)
+    }
+    const vertices = (root: T.Object3D) => {
+      let total = 0
+      root.traverse((o) => {
+        if (o instanceof T.Mesh) total += o.geometry.attributes.position.count
+      })
+      return total
+    }
+    if (vertices(render) > vertices(ordinary)) detailed++
+    assert.ok(vertices(render) >= vertices(ordinary), f.kind)
+  }
+  assert.ok(detailed > 0)
 })
