@@ -1278,20 +1278,81 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeSofa': {
+      // Keep the original three-seat sofa design and dimensions. The offline
+      // model adds upholstery detail without changing the editor model.
+      const cushion = (
+        x: number, y: number, z: number, W: number, D: number, H: number,
+        color: string, radius: number, seamPlane: 'seat' | 'back',
+      ) => {
+        const m = add(x, y, z, W, D, H, color, radius)
+        if (!options.renderDetail) return m
+        const sx = W * w, sy = H * h, sz = D * d
+        const bevel = Math.min(radius, sx / 2, sy / 2, sz / 2)
+        m.geometry.dispose()
+        const detail = new RoundedBoxGeometry(sx, sy, sz, 12, bevel)
+        // Shallow creases on the visible face. Inward displacements leave
+        // the closed product's outer envelope and every component anchor intact.
+        const pos = detail.attributes.position
+        const normals = detail.attributes.normal
+        for (let j = 0; j < pos.count; j++) {
+          const px = pos.getX(j), py = pos.getY(j), pz = pos.getZ(j)
+          const nx = normals.getX(j), ny = normals.getY(j), nz = normals.getZ(j)
+          const u = 2 * px / sx
+          const v = seamPlane === 'seat' ? 2 * pz / sz : 2 * py / sy
+          const facing = seamPlane === 'seat' ? Math.max(0, ny) : Math.max(0, nz)
+          const edge = Math.max(0, 1 - u * u) * Math.max(0, 1 - v * v)
+          const crease = Math.min(.0025, bevel * .06) * facing * edge *
+            Math.pow(Math.sin(12 * u + 2 * Math.sin(5 * v)), 8) *
+            (.35 + .65 * Math.pow(Math.abs(v), 2))
+          pos.setXYZ(j, px - crease * nx, py - crease * ny, pz - crease * nz)
+        }
+        pos.needsUpdate = true
+        detail.computeBoundingBox()
+        detail.computeBoundingSphere()
+        m.geometry = detail
+        m.userData.studioMaterial = 'leather'
+        // Fine piping around the cushion perimeter. Follow its rounded
+        // section rather than painting a straight line across its surface.
+        const A = sx / 2, B = (seamPlane === 'seat' ? sz : sy) / 2
+        const thread = Math.min(.0011, A * .03, B * .03)
+        const aa = A - thread * .9, bb = B - thread * .9
+        const r = Math.max(thread, Math.min(bevel, aa, bb))
+        const points: T.Vector3[] = []
+        for (let k = 0; k < 4; k++) {
+          const mid = k * Math.PI / 2 + Math.PI / 4
+          const cx = Math.sign(Math.cos(mid)) * (aa - r)
+          const cy = Math.sign(Math.sin(mid)) * (bb - r)
+          for (let j = 0; j <= 12; j++) {
+            const a = k * Math.PI / 2 + j * Math.PI / 24
+            const xx = cx + r * Math.cos(a)
+            const yy = cy + r * Math.sin(a)
+            points.push(seamPlane === 'seat' ? new T.Vector3(xx, 0, yy) : new T.Vector3(xx, yy, 0))
+          }
+        }
+        const piping = new T.Mesh(
+          new T.TubeGeometry(new T.CatmullRomCurve3(points, true, 'centripetal'), 128, thread, 8, true),
+          mat(shade(color, .86), { roughness: .62, metalness: 0 }),
+        )
+        piping.userData.studioMaterial = 'leather'
+        piping.castShadow = true
+        piping.receiveShadow = true
+        m.add(piping)
+        return m
+      }
       add(0, 0, 0, 0.94, 0.9, 0.022, '#2a2623', 0.005)
       for (const i of [-1, 1]) {
         add(0.435 * i, 0.02, 0.02, 0.126, 0.92, 0.47, C, 0.06)
-        add(0.428 * i, 0.04, 0.42, 0.14, 0.86, 0.15, light, 0.07)
+        cushion(0.428 * i, 0.04, 0.42, 0.14, 0.86, 0.15, light, 0.07, 'seat')
         add(0.432 * i, -0.33, 0.46, 0.126, 0.28, 0.25, C, 0.06)
       }
       for (const i of [-1, 0, 1]) {
         const cx = i * 0.25
         add(cx, 0.37, 0.03, 0.241, 0.22, 0.26, dark, 0.035)
         add(cx, -0.04, 0.03, 0.243, 0.78, 0.26, dark, 0.02)
-        add(cx, 0.095, 0.28, 0.242, 0.77, 0.175, light, 0.068)
+        cushion(cx, 0.095, 0.28, 0.242, 0.77, 0.175, light, 0.068, 'seat')
         add(cx, -0.44, 0.03, 0.243, 0.11, 0.91, dark, 0.04)
-        add(cx, -0.295, 0.44, 0.24, 0.25, 0.31, C, 0.075)
-        add(cx, -0.315, 0.74, 0.24, 0.23, 0.245, light, 0.072)
+        cushion(cx, -0.295, 0.44, 0.24, 0.25, 0.31, C, 0.075, 'back')
+        cushion(cx, -0.315, 0.74, 0.24, 0.23, 0.245, light, 0.072, 'back')
       }
       break
     }
@@ -1656,7 +1717,7 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
         screenOpts = { roughness: 0.12, metalness: 0.22 }
       add(0, -0.34, 0.28, 0.42, 0.28, 0.42, '#262930', 0.002, false, bodyOpts)
       add(0, 0.04, 0, 1, 0.65, 1, C, 0.004, false, bodyOpts)
-      add(0, 0.39, 0.015, 0.986, 0.16, 0.972, '#090b0e', 0.002, false, screenOpts)
+      add(0, 0.39, 0.015, 0.986, 0.16, 0.972, '#090b0e', 0.002, false, screenOpts).userData.studioMaterial = 'screen'
       add(0, 0.46, 0.003, 0.99, 0.06, 0.014, '#252930', 0.001, false, bodyOpts)
       break
     }
