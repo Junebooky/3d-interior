@@ -56,8 +56,8 @@ mats={}
 def linear(c):
     rgb=[int(c[i:i+2],16)/255 for i in (1,3,5)]
     return [v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in rgb]
-def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
-    key=(c,kind,rough,metal,alpha,glow)
+def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0,local_coords=False,has_uv=False):
+    key=(c,kind,rough,metal,alpha,glow,local_coords,has_uv)
     if key in mats: return mats[key]
     m=mats[key]=bpy.data.materials.new(kind+c)
     m.use_nodes=True
@@ -68,6 +68,19 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
     shader.inputs['Roughness'].default_value=rough
     shader.inputs['Metallic'].default_value=metal
     shader.inputs['Alpha'].default_value=alpha
+    if kind=='screen':
+        shader.inputs['Coat Weight'].default_value=.35
+        shader.inputs['Coat Roughness'].default_value=.12
+    if kind=='painted':
+        shader.inputs['Coat Weight'].default_value=.14
+        shader.inputs['Coat Roughness'].default_value=.3
+    if kind=='furniture-glass':
+        # Use dielectric transmission for glass shelves and cabinet fronts,
+        # instead of treating them as faded opaque plastic.
+        shader.inputs['Metallic'].default_value=0
+        shader.inputs['Alpha'].default_value=1
+        shader.inputs['Transmission Weight'].default_value=.96
+        shader.inputs['IOR'].default_value=1.45
     if glow:
         shader.inputs['Emission Color'].default_value=(*color,1)
         shader.inputs['Emission Strength'].default_value=glow
@@ -77,12 +90,17 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
     if kind=='cloth':
         shader.inputs['Sheen Weight'].default_value=.22
     wood=kind in ['oak','walnut','trim']
+    xyz=n.new('ShaderNodeTexCoord')
+    coords=xyz.outputs['Object']
+    if local_coords:
+        attr=n.new('ShaderNodeAttribute')
+        attr.attribute_name='studio_material_coords'
+        coords=attr.outputs['Vector']
     if wood or kind in ['wall','stone','tile','leather','cloth']:
-        xyz=n.new('ShaderNodeTexCoord')
         vec=n.new('ShaderNodeVectorMath')
         vec.operation='MULTIPLY'
         vec.inputs[1].default_value=(78,4,10) if kind=='oak' else (35,35,3) if wood else (305,)*3
-        link(xyz.outputs['Object'],vec.inputs[0])
+        link(coords,vec.inputs[0])
         tex=n.new('ShaderNodeTexNoise')
         link(vec.outputs[0],tex.inputs[0])
         tex.inputs['Scale'].default_value=1
@@ -104,7 +122,7 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
             grain=n.new('ShaderNodeTexVoronoi')
             grain.feature='DISTANCE_TO_EDGE'
             grain.inputs['Scale'].default_value=720
-            link(xyz.outputs['Object'],grain.inputs['Vector'])
+            link(coords,grain.inputs['Vector'])
             pores=n.new('ShaderNodeBump')
             pores.inputs['Strength'].default_value=.22
             pores.inputs['Distance'].default_value=.00016
@@ -113,6 +131,66 @@ def material(c,kind='',rough=.55,metal=0,alpha=1,glow=0):
             link(pores.outputs[0],shader.inputs['Normal'])
         else:
             link(bump.outputs[0],shader.inputs['Normal'])
+    # Optional reviewed image maps, physically scaled in meters. They never
+    # replace geometry or the JSON base tint. No network access is required.
+    folder=root/'assets'/'materials'/kind
+    tile_m={'oak':.6,'walnut':.6,'trim':.4,'wall':.5,'tile':.6,'stone':.6,'leather':.16,'cloth':.12}.get(kind,.5)
+    if kind and folder.is_dir():
+        repeat=n.new('ShaderNodeVectorMath')
+        repeat.operation='SCALE'
+        repeat.inputs[3].default_value=1/tile_m
+        link(coords,repeat.inputs[0])
+        def texture(name,noncolor=True,uv=False):
+            path=folder/(name+'.png')
+            if not path.is_file(): return None
+            image=bpy.data.images.load(str(path),check_existing=True)
+            image.colorspace_settings.name='Non-Color' if noncolor else 'sRGB'
+            tex=n.new('ShaderNodeTexImage')
+            tex.image=image
+            tex.extension='REPEAT'
+            tex.projection='FLAT' if uv else 'BOX'
+            if not uv: tex.projection_blend=.15
+            link(xyz.outputs['UV'] if uv else repeat.outputs[0],tex.inputs['Vector'])
+            return tex.outputs['Color']
+        albedo=texture('albedo',False)
+        if albedo:
+            # Luminance modulation rather than overriding the chosen color.
+            gray=n.new('ShaderNodeRGBToBW')
+            link(albedo,gray.inputs[0])
+            remap=n.new('ShaderNodeMapRange')
+            remap.inputs['To Min'].default_value=.78
+            remap.inputs['To Max'].default_value=1.12
+            link(gray.outputs[0],remap.inputs['Value'])
+            mix=n.new('ShaderNodeMixRGB')
+            mix.blend_type='MULTIPLY'
+            mix.inputs[0].default_value=1
+            base=shader.inputs['Base Color']
+            if base.is_linked: link(base.links[0].from_socket,mix.inputs[1])
+            else: mix.inputs[1].default_value=(*color,1)
+            link(remap.outputs[0],mix.inputs[2])
+            link(mix.outputs[0],base)
+        roughmap=texture('roughness')
+        if roughmap:
+            remap=n.new('ShaderNodeMapRange')
+            remap.inputs['To Min'].default_value=max(.02,rough-.18)
+            remap.inputs['To Max'].default_value=min(1,rough+.18)
+            link(roughmap,remap.inputs['Value'])
+            link(remap.outputs[0],shader.inputs['Roughness'])
+        normalmap=texture('normal',uv=True) if has_uv else None
+        if normalmap:
+            normal=n.new('ShaderNodeNormalMap')
+            normal.inputs['Strength'].default_value=.35
+            link(normalmap,normal.inputs['Color'])
+            link(normal.outputs[0],shader.inputs['Normal'])
+        heightmap=texture('height')
+        if heightmap:
+            relief=n.new('ShaderNodeBump')
+            relief.inputs['Strength'].default_value=.25
+            relief.inputs['Distance'].default_value=.00035
+            link(heightmap,relief.inputs['Height'])
+            normal_socket=shader.inputs['Normal']
+            if normal_socket.is_linked: link(normal_socket.links[0].from_socket,relief.inputs['Normal'])
+            link(relief.outputs[0],normal_socket)
     return m
 def mesh(name,verts,faces,mat):
     data=bpy.data.meshes.new(name)
@@ -198,14 +276,29 @@ audit=[]
 for i,m in enumerate(load('meshes')):
     f=items[m['item']]
     if m['item'] in replacements: continue
-    kind={'가죽':'leather','패브릭':'cloth','원목':'walnut','우드':'walnut'}.get(f['material'],'')
-    if m['metal']>.35 or m['opacity']<.99: kind=''
-    mat=material(m['color'],kind,m['rough'],m['metal'],m['opacity'])
+    # Per-component material choice: a wood cabinet can include white painted
+    # doors, electronics, metal fittings and real glass.
+    kind=m.get('surface') or {'가죽':'leather','패브릭':'cloth','원목':'walnut','우드':'walnut'}.get(f['material'],'')
+    rgb=[int(m['color'][j:j+2],16)/255 for j in (1,3,5)]
+    if not m.get('surface'):
+        if m['opacity']<.99:
+            kind='furniture-glass' if m['rough']<.2 else ''
+        elif m['metal']>.35:
+            kind=''
+        elif kind=='walnut' and (max(rgb)-min(rgb)<.075 or max(rgb)<.22):
+            kind='painted'
+        elif f['kind']=='homeRecycleBin':
+            kind='painted'
+    mat=material(m['color'],kind,m['rough'],m['metal'],m['opacity'],local_coords=bool(m.get('materialCoords')),has_uv=bool(m.get('uv')))
     indices=m['index'] if m['index'] is not None else list(range(len(m['verts'])))
     obj=mesh(f['kind']+'-'+str(m['item'])+'.'+str(i),m['verts'],[indices[j:j+3] for j in range(0,len(indices),3)],mat)
     obj['studio_item_id']=f['id']
     # Preserve Three.js vertex normals and UVs; smooth flags alone lose hard edges.
     data=obj.data
+    coords=m.get('materialCoords')
+    if coords and len(coords)==len(data.vertices):
+        attr=data.attributes.new('studio_material_coords','FLOAT_VECTOR','POINT')
+        attr.data.foreach_set('vector',[v for xyz in coords for v in xyz])
     normals=m.get('normals')
     if normals and len(normals)==len(data.vertices):
         for p in data.polygons: p.use_smooth=True
@@ -214,7 +307,7 @@ for i,m in enumerate(load('meshes')):
     if uv and len(uv)==len(data.vertices):
         layer=data.uv_layers.new(name='UVMap')
         for loop in data.loops: layer.data[loop.index].uv=uv[loop.vertex_index]
-    if m['opacity']<.5: obj.visible_shadow=False
+    if m['opacity']<.5 and kind!='furniture-glass': obj.visible_shadow=False
 for i,f in enumerate(items):
     asset=replacements.get(i)
     if 'custom' in f: asset=out/f['custom']
