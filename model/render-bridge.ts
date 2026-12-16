@@ -114,9 +114,11 @@ export function tourRenderBridge(): Plugin {
             : [...allZones]
           const targetZones = requestedZones.length ? [...new Set(requestedZones)] : [...allZones]
           const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
-          const quality = payload.quality === '2k' ? '2k' : '4k'
-          const width = quality === '4k' ? 4096 : 2048
-          const samples = quality === '4k' ? 128 : 32
+          const quality = payload.quality === '2k' ? '2k' : payload.quality === '8k' ? '8k' : '4k'
+          if (quality === '8k' && targetZones.length !== 1)
+            throw new Error('8K 최종 렌더는 한 번에 한 공간씩 진행해 주세요.')
+          const width = quality === '8k' ? 8192 : quality === '4k' ? 4096 : 2048
+          const samples = quality === '8k' ? 256 : quality === '4k' ? 128 : 32
 
           const tourDir = resolve('artifacts/tour')
           mkdirSync(tourDir, { recursive: true })
