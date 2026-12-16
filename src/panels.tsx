@@ -171,55 +171,121 @@ const iconMap: Record<Kind, typeof Box> = {
   homeUmbrellaStand: Box,
   homeFloorLamp: Lamp,
 }
+const furnitureCategories = ["소파","냉장고","침대","테이블·의자","책상·모니터","TV·오디오","옷장·수납장","세탁·건조","생활가전","조명","커튼·러그","생활용품","직접 만들기"] as const
+type FurnitureCategory = (typeof furnitureCategories)[number]
+const categoryByKind: Record<Kind, FurnitureCategory> = {
+  sofa: '소파',
+  homeSofa: '소파',
+  fridge: '냉장고',
+  homeFridge: '냉장고',
+  homeMiniFridge: '냉장고',
+  bed: '침대',
+  homeBed: '침대',
+  dining: '테이블·의자',
+  chair: '테이블·의자',
+  table: '테이블·의자',
+  homeLiftTable: '테이블·의자',
+  desk: '책상·모니터',
+  homeGamingDesk: '책상·모니터',
+  homeGamingMonitor: '책상·모니터',
+  tv: 'TV·오디오',
+  tvstand: 'TV·오디오',
+  homeTv: 'TV·오디오',
+  homeTvStand: 'TV·오디오',
+  homeSpeaker: 'TV·오디오',
+  closet: '옷장·수납장',
+  drawers: '옷장·수납장',
+  homeWardrobe1: '옷장·수납장',
+  homeWardrobe2: '옷장·수납장',
+  homeShelf: '옷장·수납장',
+  washer: '세탁·건조',
+  dryer: '세탁·건조',
+  homeWasherTower: '세탁·건조',
+  homeDishwasher: '생활가전',
+  homeAirPurifier: '생활가전',
+  lamp: '조명',
+  homeFloorLamp: '조명',
+  curtain: '커튼·러그',
+  rug: '커튼·러그',
+  homeRecycleBin: '생활용품',
+  homeUmbrellaStand: '생활용품',
+  custom: '직접 만들기',
+}
+
 export function Library({ add }: { add: (k: Kind) => void }) {
   const [query, search] = useState('')
-  const matched = catalog.filter(([, name]) => name.includes(query))
+  const [category, setCategory] = useState<FurnitureCategory | ''>('')
+  const needle = query.trim().toLocaleLowerCase('ko-KR')
+  const searchable = (value: string) => value.toLocaleLowerCase('ko-KR').replace(/\s/g, '')
+  const matched = catalog.filter(([k, name]) =>
+    (!category || categoryByKind[k] === category) &&
+    searchable(name + ' ' + categoryByKind[k]).includes(searchable(needle)),
+  )
   const homeItems = matched.filter(([k]) => k.startsWith('home'))
   const baseItems = matched.filter(([k]) => !k.startsWith('home'))
-  const renderGrid = (list: typeof matched, className: string) => (
-    <div className={className}>
-      {list.map(([k, name, w, d]) => {
-        const Icon = iconMap[k]
-        return (
-          <button
-            key={k}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData('text/plain', k)
-              e.dataTransfer.effectAllowed = 'copy'
-            }}
-            onClick={() => add(k)}
-          >
-            {k.startsWith('home') ? <HomeIcon kind={k} /> : <Icon size={28} strokeWidth={1.45} />}
-            <b>{name}</b>
-            <small>
-              {w} × {d}
-            </small>
-          </button>
-        )
-      })}
+  const renderGrid = (list: typeof matched, className: string, title: string) => (
+    <div className="catalogCollection" role="group" aria-label={title}>
+      <h3 className="catalogTitle">{title}<small>{list.length}개</small></h3>
+      <div className={className}>
+        {furnitureCategories.map((name) => {
+          const group = list.filter(([k]) => categoryByKind[k] === name)
+          if (!group.length) return null
+          return (
+            <div className="catalogGroup" key={name} role="group" aria-label={name}>
+              <h4 className="catalogGroupTitle">{name}</h4>
+              <div className="catalogGroupGrid">
+                {group.map(([k, name, w, d]) => {
+                  const Icon = iconMap[k]
+                  return (
+                    <button
+                      key={k}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', k)
+                        e.dataTransfer.effectAllowed = 'copy'
+                      }}
+                      onClick={() => add(k)}
+                    >
+                      {k.startsWith('home') ? <HomeIcon kind={k} /> : <Icon size={28} strokeWidth={1.45} />}
+                      <b>{name}</b>
+                      <small>{w} × {d}</small>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
   return (
     <>
       <p>눌러서 추가하거나 원하는 곳에 끌어 놓으세요.</p>
-      <input
-        type="search"
-        placeholder="가구 검색"
-        value={query}
-        onChange={(e) => search(e.target.value)}
-      />
-      {homeItems.length > 0 && (
-        <>
-          <h3 className="catalogTitle">우리집 가구</h3>
-          {renderGrid(homeItems, 'home-catalog')}
-        </>
-      )}
-      {baseItems.length > 0 && (
-        <>
-          {homeItems.length > 0 && <h3 className="catalogTitle">기본 가구</h3>}
-          {renderGrid(baseItems, 'catalog')}
-        </>
+      <div className="catalogFilters">
+        <input
+          type="search"
+          aria-label="가구 검색"
+          placeholder="가구 검색"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select
+          aria-label="가구 종류"
+          value={category}
+          onChange={(e) => setCategory(e.target.value as FurnitureCategory | '')}
+        >
+          <option value="">전체 종류</option>
+          {furnitureCategories.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </div>
+      {homeItems.length > 0 && renderGrid(homeItems, 'home-catalog', '우리집 가구')}
+      {baseItems.length > 0 && renderGrid(baseItems, 'catalog', '기본 가구')}
+      {matched.length === 0 && (
+        <div className="catalogEmpty" role="status">
+          <p>해당하는 가구가 없어요.</p>
+          <button onClick={() => { search(''); setCategory('') }}>전체 가구 보기</button>
+        </div>
       )}
     </>
   )
