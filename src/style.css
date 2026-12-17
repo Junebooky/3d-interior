@@ -334,7 +334,6 @@ button.on,
   background: #cf9846;
 }
 .measure,
-.walkHint,
 .warnings,
 .notice,
 .toast {
@@ -360,7 +359,6 @@ button.on,
   transform: translateX(-50%);
 }
 .toast,
-.walkHint,
 .notice {
   background: #26354aee;
   color: white;
@@ -375,9 +373,6 @@ button.on,
 .toast {
   top: 82px;
   pointer-events: none;
-}
-.walkHint {
-  bottom: 94px;
 }
 .notice {
   top: 38%;
@@ -813,8 +808,7 @@ button.primary {
   .legend,
   .modes svg,
   .tools button:nth-child(1),
-  .zooms i,
-  .walkHint {
+  .zooms i {
     display: none;
   }
   .tools {
@@ -895,9 +889,6 @@ button.primary {
   text-align: center;
   font-variant-numeric: tabular-nums;
   color: #33435a;
-}
-.walkHint {
-  pointer-events: none;
 }
 
 .detailGroups button {

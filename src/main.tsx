@@ -952,9 +952,6 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <Focus />
           </button>
         </div>
-        {mode === 'walk' && !vrMode && (
-          <div className="walkHint">휠 아래로 확대 · 위로 축소　|　드래그로 시선 변경 · WASD로 이동</div>
-        )}
         {mode === 'walk' && vrMode && (
           <div className="vr-bar glass">
             <div className="vr-rooms">
