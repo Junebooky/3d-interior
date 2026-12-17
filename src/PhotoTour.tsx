@@ -60,7 +60,7 @@ type Entry = { current?: Capture; previous?: Capture; candidate?: Capture }
 // Older records had no provenance: automatic Blender renders and user uploads
 // shared the same slot. Preserve them for review, but prefer the bundled original
 // where available until the user explicitly approves a replacement.
-function approvedCapture(entry: Entry | undefined, zone: Zone) {
+function approvedCapture(entry: Entry | undefined, zone: StationId) {
   const current = entry?.current
   return current && (current.source === 'imported' || current.source === 'blender' || current.source === 'legacy' || !original[zone])
     ? current
@@ -264,9 +264,9 @@ export function PhotoTour({
   const allCameras=useMemo(()=>destinations.filter(v=>sameMapGeometry(v.plan,plan)).map(v=>v.camera),[destinations,plan])
   const roomId=stationRoom(id)
   const roomStations=destinations.filter(v=>stationRoom(v.camera.id)===roomId)
-  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>allCameras.some(c=>c.id===link))
+  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link))
   const alternative=compareMode==='candidate'?entry?.candidate:compareMode==='previous'?entry?.previous:undefined
-  const canCompare=(c?:Capture)=>!!c&&!!(activeCapture||original[id])&&comparableViews(point,c.camera)&&sameMapGeometry(plan,c.plan)
+  const canCompare=(c?:Capture)=>!!c&&c.image!==activeCapture?.image&&!!(activeCapture||original[id])&&comparableViews(point,c.camera)&&sameMapGeometry(plan,c.plan)
   const compared=canCompare(alternative)?alternative:undefined
   const shownCapture=compareSide==='after'&&compared?compared:activeCapture
   const shownPoint=shownCapture?.camera??point
@@ -274,8 +274,7 @@ export function PhotoTour({
   const adjKey = `${rev}:${primaryLink}:${height}`
   const adjCap =
     approvedCapture(entries[primaryLink], primaryLink) ??
-    (rev !== base.revision ? artifactShots[primaryLink] : undefined) ??
-    (original[primaryLink] ? undefined : liveShots[adjKey])
+    (original[primaryLink] ? undefined : artifactShots[primaryLink] ?? liveShots[adjKey])
   const adjacent = useImage(original[primaryLink], adjCap)
   const needAutoLive =
     loaded &&
@@ -296,6 +295,7 @@ export function PhotoTour({
       return
     }
     if (next === id) {
+      if(broken&&!activeCapture&&!original[id]){setFailedLive('');wait(true);return}
       viewer.current?.rotate({ yaw: point.yaw * rad, pitch: point.pitch * rad })
       return
     }
@@ -423,7 +423,7 @@ export function PhotoTour({
       active = false
     }
   }, [needAutoLive, liveKey, project, id, height])
-  const readyToDisplay = loaded && (!!approved || !!draft || artifactsChecked)
+  const readyToDisplay = loaded && (!!approved || !!draft || !!original[id] || artifactsChecked)
   useEffect(() => {
     if (!readyToDisplay || !src) return
     const v = viewer.current!
@@ -505,7 +505,7 @@ export function PhotoTour({
     }
   }
   async function runBlenderRender(targetZones: StationId[], quality: '2k' | '4k' | '8k') {
-    if (!loaded || !blenderOk || blenderBusy || saving || draft || compareMode) return
+    if (!targetZones.length || !loaded || !blenderOk || blenderBusy || saving || draft || compareMode) return
     setBlenderBusy(true)
     warn('')
     setRenderMsg(`Blender Cycles 준비 중 (${targetZones.length}개 공간)...`)
@@ -543,7 +543,7 @@ export function PhotoTour({
       for (const item of json.results) {
         const blob = dataUrlToBlob(item.dataUrl)
         if(!item.capture||item.capture.camera.id!==item.id||item.capture.revision!==rev)throw Error('촬영 위치 정보가 일치하지 않아요.')
-        const cap = await blobToCapture(blob, item.width, project, item.id, item.capture.camera,item.capture)
+        const cap = await blobToCapture(blob, item.width, project, item.capture.camera,item.capture)
         const nextEntry: Entry = { ...nextEntries[item.id], candidate: { ...cap, source: 'blender' } }
         await saveTour(key(item.id), nextEntry)
         nextEntries[item.id] = nextEntry
@@ -563,13 +563,13 @@ export function PhotoTour({
     }
   }
   const switchComparison=(side:'before'|'after')=>{
-    if(loading||!compared)return
+    if(loading||!compared||side===compareSide)return
     const v=viewer.current
     if(v){const p=v.getPosition();preserveView.current={yaw:p.yaw,pitch:p.pitch,zoom:v.getZoomLevel()}}
     setCompareSide(side)
   }
   const toLive=(headset:boolean)=>{
-    const station=sameMapGeometry(plan,currentPlan)?{x:point.x,y:point.y,yaw:viewer.current?.getPosition().yaw??point.yaw*rad}:undefined
+    const station=!broken&&sameMapGeometry(plan,currentPlan)?{x:point.x,y:point.y,yaw:viewer.current?.getPosition().yaw??point.yaw*rad}:undefined
     live(roomId,headset,station)
   }
   const exit = () => {
@@ -590,13 +590,13 @@ export function PhotoTour({
       '-360vr.' +
       (shownCapture?.image.type === 'image/png'
         ? 'png'
-        : activeCapture?.image.type === 'image/webp'
+        : shownCapture?.image.type === 'image/webp'
           ? 'webp'
           : 'jpg')
     link.href = src
     link.click()
   }
-  const headingStatus = draft
+  const headingStatus = compareMode ? (compareSide==='before'?'기준 이미지 · 동일 시점 비교':'비교 이미지 · 동일 시점 비교') : broken ? '이미지를 열 수 없어요' : draft
     ? '검수 대기'
     : approved
       ? (approved.source === 'blender' ? '등록 이미지 · Blender' : approved.source === 'imported' ? '등록 이미지 · 사용자 승인' : '등록 이미지 · 출처 미확인') +
@@ -652,7 +652,7 @@ export function PhotoTour({
             <div className="tourTools tourGlass">
               {blenderOk && (
                 <button
-                  disabled={!loaded || blenderBusy || saving || !!draft}
+                  disabled={!loaded || blenderBusy || saving || !!draft || !!compareMode || !planned.some(c=>c.id===id)}
                   aria-label="Blender 참고 렌더"
                   title="현재 방 Blender 참고 렌더 (4K)"
                   onClick={() => runBlenderRender([id], '4k')}
@@ -776,7 +776,7 @@ export function PhotoTour({
                 {blenderOk && (
                   <>
                     <button
-                      disabled={saving || blenderBusy}
+                      disabled={saving || blenderBusy || !planned.some(c=>c.id===id)}
                       onClick={() => runBlenderRender([id], '2k')}
                     >
                       <Sparkles />
@@ -803,7 +803,7 @@ export function PhotoTour({
                       <Sparkles />
                       기본 7개 공간 Blender 참고 렌더 (4K)
                     </button>
-                    {roomStations.length>1&&<button disabled={saving||blenderBusy} onClick={()=>runBlenderRender(roomStations.map(v=>v.camera.id).filter(z=>planned.some(c=>c.id===z)),'4k')}><Sparkles/> 이 공간의 촬영 지점 렌더 (4K)</button>}
+                    {planned.filter(c=>stationRoom(c.id)===roomId).length>1&&<button disabled={saving||blenderBusy} onClick={()=>runBlenderRender(planned.filter(c=>stationRoom(c.id)===roomId).map(c=>c.id),'4k')}><Sparkles/> 이 공간의 촬영 지점 렌더 (4K)</button>}
                   </>
                 )}
                 <p>
