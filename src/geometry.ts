@@ -1,3 +1,4 @@
+import { bathBounds } from './finishes.ts'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -247,10 +248,11 @@ export function shell(
     }
     if (p.role === 'floor') {
       const r = roomMap.get(p.id)!
-      const rsf = s.surfaces?.[r.id]
-      const floorCol = s.overrides[p.id] ?? rsf?.color ?? (r.id === 'bath' || r.id === 'ensuite' ? bath.floorColor : color)
+      const wet = r.id === 'bath' || r.id === 'ensuite'
+      const rsf = wet ? undefined : s.surfaces?.[r.id]
+      const floorCol = wet ? bath.floorColor : s.overrides[p.id] ?? rsf?.color ?? color
       let face: T.Material
-      if (!floor && photoreal && (r.id === 'bath' || r.id === 'ensuite' || rsf?.tile)) {
+      if (wet || (!floor && photoreal && rsf?.tile)) {
         const tl = createTilePBR(
           rsf?.tile ?? bath.floorTile,
           rsf?.tileSize ?? bath.floorTileSize,
@@ -335,24 +337,7 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
   for (const roomId of ['bath', 'ensuite'] as const) {
     const r = h.rooms.find((x) => x.id === roomId)
     if (!r) continue
-    // Determine interior clear wall faces from adjacent structural walls
-    const walls = h.parts.filter(
-      (p) => p.role === 'wall' && p.mat === 'wall' && Math.abs(p.x - r.x) < r.w && Math.abs(p.y - r.y) < r.d,
-    )
-    let x0 = r.x - r.w / 2 + h.config.inside / 2
-    let x1 = r.x + r.w / 2 - h.config.inside / 2
-    let y0 = r.y - r.d / 2 + h.config.inside / 2
-    let y1 = r.y + r.d / 2 - h.config.inside / 2
-    for (const p of walls) {
-      if (p.w < p.d) {
-        if (Math.abs(p.x - (r.x - r.w / 2)) < 40) x0 = Math.max(x0, p.x + p.w / 2)
-        if (Math.abs(p.x - (r.x + r.w / 2)) < 40) x1 = Math.min(x1, p.x - p.w / 2)
-      } else {
-        if (Math.abs(p.y - (r.y - r.d / 2)) < 40) y0 = Math.max(y0, p.y + p.d / 2)
-        if (Math.abs(p.y - (r.y + r.d / 2)) < 40) y1 = Math.min(y1, p.y - p.d / 2)
-      }
-    }
-
+    const {x0,x1,y0,y1} = bathBounds(h,r)
     const prefix = roomId === 'bath' ? 'bath' : 'ensuite'
     const door = h.doors.find((d) => d.id.startsWith(prefix))
     const addTilePanel = (cx: number, cy: number, pw: number, pd: number, zBot: number, zTop: number) => {

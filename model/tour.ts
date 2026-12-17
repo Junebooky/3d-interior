@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as T from 'three'
 import { build } from '../src/architecture.ts'
-import { initial, parse, itemZ } from '../src/project.ts'
+import { initial, parse, itemZ, defaultBath } from '../src/project.ts'
 import { furniture } from '../src/geometry.ts'
 import { shot, revision, zones } from '../src/tour-data.ts'
 const arg = process.argv[2]
@@ -22,7 +22,7 @@ save('camera', {
   layoutId: layout.id,
   name: layout.name,
 })
-save('shell', { ...house, style: layout.style })
+save('shell', { ...house, style: { ...layout.style, bath: layout.style.bath ?? defaultBath() } })
 const meshes: unknown[] = []
 save(
   'furniture',

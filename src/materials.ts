@@ -316,14 +316,14 @@ function getTileCanvases(
   const [tw, th] = parseTileSize(size)
   const cols = pattern === 'mosaic' ? 6 : pattern === 'subway' ? 2 : 1
   const rows = pattern === 'mosaic' ? 6 : pattern === 'subway' ? 4 : 1
-  const gPx = Math.max(1.8, Math.min(9, (groutWidthMm / Math.max(tw, th)) * W * cols))
-
-  mc.strokeStyle = groutColor
-  mc.lineWidth = gPx
-  bc.strokeStyle = '#383838'
-  bc.lineWidth = gPx
-  rc.strokeStyle = '#ececec'
-  rc.lineWidth = gPx
+  const gx = groutWidthMm * W / tw
+  const gy = groutWidthMm * H / th
+  function joint(ctx: CanvasRenderingContext2D, tint: string, x: number, y: number, w: number, h: number) {
+    ctx.fillStyle = tint
+    ctx.fillRect(x - gx / 2, y, gx, h)
+    ctx.fillRect(x, y - gy / 2, w, gy)
+    if (y + h >= H - 0.001) ctx.fillRect(x, H - gy / 2, w, gy)
+  }
 
   for (let r = 0; r < rows; r++) {
     const y0 = (r * H) / rows
@@ -335,9 +335,9 @@ function getTileCanvases(
       // Slight per-tile shade variation for natural ceramic look
       mc.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.035)'
       mc.fillRect(x0, y0, cellW, cellH)
-      mc.strokeRect(x0, y0, cellW, cellH)
-      bc.strokeRect(x0, y0, cellW, cellH)
-      rc.strokeRect(x0, y0, cellW, cellH)
+      joint(mc, groutColor, x0, y0, cellW, cellH)
+      joint(bc, '#383838', x0, y0, cellW, cellH)
+      joint(rc, '#ececec', x0, y0, cellW, cellH)
     }
   }
 
@@ -359,8 +359,8 @@ export function createTilePBR(
 ): TilePBR {
   const [tw, th] = parseTileSize(size)
   const { mapC, bumpC, roughC } = getTileCanvases(pattern, size, color, groutColor, groutWidthMm)
-  const rx = Math.max(0.4, wMm / tw)
-  const ry = Math.max(0.4, hMm / th)
+  const rx = wMm / tw
+  const ry = hMm / th
   return {
     map: toTex(mapC, true, rx, ry),
     bumpMap: toTex(bumpC, false, rx, ry),

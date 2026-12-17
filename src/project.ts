@@ -214,7 +214,10 @@ export function create(kind: Kind): Item {
                 : 0,
   }
 }
+export const briefKeys = ['wall','floor','paper','note','wallRate','floorRate','extra'] as const
+export type Brief = Partial<Record<typeof briefKeys[number],string>>
 export type Layout = {
+  brief?: Brief
   id?: string
   name: string
   items: Item[]
@@ -337,6 +340,14 @@ export function parse(input: string): Project {
   for (const l of p.layouts) {
     if (typeof l.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(l.id) || layoutIds.has(l.id)) l.id = uid()
     layoutIds.add(l.id)
+    if (l.brief !== undefined) {
+      check(l.brief !== null && typeof l.brief === 'object' && !Array.isArray(l.brief))
+      for (const [key, value] of Object.entries(l.brief)) {
+        check(briefKeys.some(k => k === key) && typeof value === 'string' && value.length <= 500)
+        if (key.endsWith('Rate')) check(/^\d{0,9}$/.test(value))
+        if (key === 'extra') check(/^\d{0,2}$/.test(value))
+      }
+    }
     const s = l.style
     check(s.overrides !== null && typeof s.overrides === 'object' && !Array.isArray(s.overrides))
     check(

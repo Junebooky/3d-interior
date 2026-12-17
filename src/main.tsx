@@ -1,3 +1,5 @@
+import { FinishSheet } from './FinishSheet.tsx'
+import { combinations, unify } from './finishes.ts'
 import {PlanStudio} from './PlanStudio.tsx'
 import {assetKey,axes,instantiate,type Asset} from './assets.ts'
 import { PhotoTour } from './PhotoTour.tsx'
@@ -1301,13 +1303,15 @@ function App({ start, problem }: { start: Project; problem: string }) {
               }
               return (
                 <>
+                  <FinishSheet house={house} layout={layout} save={brief=>commit(revise({brief}))}
+                    labels={[...wallpaperLabels,['custom','직접 등록'],...tileLabels,...hardwareLabels,...partitionLabels]} />
                   <h3>추천 스타일</h3>
                   <div className="columns two">
                     {presets.map(([name, c1, c2], i) => (
                       <button
                         key={name}
                         className="sample"
-                        onClick={() => commit(revise({ style: style(i) }))}
+                        onClick={() => change({ ...style(i), overrides: st.overrides })}
                       >
                         <span
                           style={{ background: 'linear-gradient(130deg,' + c1 + ' 50%,' + c2 + ' 50%)' }}
@@ -1337,6 +1341,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   </section>
                   <section>
                     <h3>벽지 질감 · 패턴</h3>
+                    <button className="wide" onClick={()=>{change(unify(house,st));toast('부분 벽지를 기본 벽지로 통일했어요.')}}>모든 방 벽지 통일</button>
+                    <p>기본 색상과 패턴으로 맞춰요. 타일·아트월과 바닥의 부분 설정은 유지해요.</p>
                     <div className="chip-grid">
                       {wallpaperLabels.map(([id, label]) => (
                         <button
@@ -1372,6 +1378,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   </section>
                   <section>
                     <h3>화장실 인테리어</h3>
+                    <p>공용·부부 욕실에 함께 적용돼요. 보기 버튼은 시점만 바꿔요.</p>
+                    <div className="columns two">
+                      {combinations.map(([name,v])=><button key={name} className="sample"
+                        onClick={()=>updateBath({...v,partition:bath.partition,mirrorLed:bath.mirrorLed})}>
+                        <span style={{background:'linear-gradient(130deg,'+v.wallColor+' 50%,'+v.floorColor+' 50%)'}}/>{name}
+                      </button>)}
+                    </div>
                     <div className="columns two">
                       <button
                         type="button"
@@ -1411,8 +1424,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         </button>
                       ))}
                     </div>
+                    <p>벽 타일 규격 (mm)</p>
                     <div className="chip-grid">
-                      {tileSizeLabels.slice(1).map(([id, label]) => (
+                      {tileSizeLabels.map(([id, label]) => (
                         <button
                           key={id}
                           type="button"
@@ -1436,6 +1450,19 @@ function App({ start, problem }: { start: Project; problem: string }) {
                           type="button"
                           className={bath.floorTile === id ? 'on' : ''}
                           onClick={() => updateBath({ floorTile: id })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <p>바닥 타일 규격 (mm)</p>
+                    <div className="chip-grid">
+                      {tileSizeLabels.map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={bath.floorTileSize === id ? 'on' : ''}
+                          onClick={() => updateBath({ floorTileSize: id })}
                         >
                           {label}
                         </button>
@@ -1503,7 +1530,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   <section>
                     <h3>부분 마감 (클릭 선택)</h3>
                     <p>3D/1인칭 화면에서 특정 벽면이나 바닥을 누르면 그 면만 벽지/타일을 바꿀 수 있어요.</p>
-                    {surface && (
+                    {surface === 'bath' || surface === 'ensuite' ? <p>욕실 바닥은 위의 공통 설정에서 변경해 주세요.</p> : surface && (
                       <>
                         <Swatch
                           name={house.rooms.find((r) => r.id === surface)?.name ?? '선택한 벽·바닥'}
@@ -1776,12 +1803,18 @@ function App({ start, problem }: { start: Project; problem: string }) {
           <div className="pair">
             {comparison.map((src, i) => {
               const n = i ? other : active,
-                l = layouts[n]
+                l = layouts[n],
+                b = l.style.bath ?? defaultBath()
               return (
                 <article key={i}>
                   <h2>{l.name}</h2>
                   <p>
                     가구 {l.items.length}개 · 입력 금액 {money(l)}
+                  </p>
+                  <p>
+                    벽지 {wallpaperLabels.find(([id])=>id===(l.style.wallFinish??'silk'))?.[1]??'직접 등록'} {l.style.wall} ·
+                    욕실 벽 {tileLabels.find(([id])=>id===b.wallTile)?.[1]} {b.wallTileSize} {b.wallColor} ·
+                    바닥 {tileLabels.find(([id])=>id===b.floorTile)?.[1]} {b.floorTileSize} {b.floorColor}
                   </p>
                   <img src={src} alt={l.name} />
                   <button className="primary" onClick={() => switchTo(n)}>

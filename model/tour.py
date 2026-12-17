@@ -575,6 +575,55 @@ for p in house['parts']:
         wc_parts.setdefault(pre, {})[sub] = p
 
 
+def tile_grid(bath, face, width, height):
+    """Yield centres and clipped tile faces in metres, using the editor's module pitch."""
+    default = '600x600' if face == 'wall' else '300x300'
+    pattern = bath.get(face + 'Tile', 'porcelain')
+    cols, rows = {'subway': (2, 4), 'mosaic': (6, 6)}.get(pattern, (1, 1))
+    a, b = map(int, bath.get(face + 'TileSize', default).split('x'))
+    dx, dy = a / (1000 * cols), b / (1000 * rows)
+    gap = bath.get('groutWidth', 2) / 2000
+    for row in range(math.ceil(height / dy)):
+        y0, y1 = row * dy + gap, min(height, (row + 1) * dy - gap)
+        shift = dx / 2 if pattern == 'subway' and row % 2 else 0
+        for col in range(math.ceil((width + shift) / dx)):
+            x0 = max(0, col * dx - shift + gap)
+            x1 = min(width, (col + 1) * dx - shift - gap)
+            if x1 - x0 > 0.001 and y1 - y0 > 0.001:
+                yield (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
+
+
+def tile_material(bath, face, color):
+    pattern = bath.get(face + 'Tile', 'porcelain')
+    rough = {'marble': 0.16, 'subway': 0.20, 'terrazzo': 0.48}.get(pattern, 0.24 if face == 'wall' else 0.42)
+    if pattern not in ('marble', 'terrazzo'):
+        return material(scale_hex(color, random.uniform(0.975, 1.025)), 'tile', rough)
+    m = material(color, pattern, rough)
+    if m.get('pattern_ready'):
+        return m
+    nodes, link = m.node_tree.nodes, m.node_tree.links.new
+    shader = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+    marble = pattern == 'marble'
+    tex = nodes.new('ShaderNodeTexNoise' if marble else 'ShaderNodeTexVoronoi')
+    tex.inputs['Scale'].default_value = 3 if marble else 78
+    if marble:
+        tex.inputs['Detail'].default_value = 6
+        tex.inputs['Distortion'].default_value = 1.8
+    link(nodes.new('ShaderNodeTexCoord').outputs['UV'], tex.inputs['Vector'])
+    ramp = nodes.new('ShaderNodeValToRGB')
+    points = ramp.color_ramp.elements
+    points[0].position = 0.47 if marble else 0.19
+    points[1].position = 0.50 if marble else 0.23
+    points[0].color = (*linear(scale_hex(color, 0.58)), 1)
+    points[1].color = (*linear(color), 1)
+    if marble:
+        points.new(0.43).color = (*linear(color), 1)
+    link(tex.outputs['Fac' if marble else 'Distance'], ramp.inputs[0])
+    link(ramp.outputs[0], shader.inputs['Base Color'])
+    m['pattern_ready'] = True
+    return m
+
+
 def part(p):
     name = p['id']
     k = p['mat']
@@ -585,7 +634,7 @@ def part(p):
     sf = style.get('surfaces', {}).get(name, {})
     bath = style.get('bath') or {}
     c = sf.get('color') or style['overrides'].get(name) or p.get('color') or palette[k]
-    if p['role'] == 'floor' and name in ('bath', 'ensuite') and not (sf.get('color') or name in style['overrides']):
+    if p['role'] == 'floor' and name in ('bath', 'ensuite'):
         c = bath.get('floorColor', c)
     if k in ('hardware', 'steel') and any(name.startswith(pre) for pre in ('main-', 'en-')) and 'hardware' in bath:
         hw_map = {'chrome': '#dce2e8', 'nickel': '#bdb8ae', 'black': '#22252a', 'gold': '#c9a66b'}
@@ -638,33 +687,9 @@ def part(p):
     if p['role'] == 'floor' and name in ('bath', 'ensuite'):
         grout_c = bath.get('groutColor', '#b8b4ac')
         box(name + '.bed', x, y, -0.088, w, d, 0.087, material(grout_c, 'tile', 0.78))
-        ts = 0.297
-        step = 0.300
-        u = x - w / 2
-        while u < x + w / 2 - 0.002:
-            tw = min(ts, x + w / 2 - u - 0.001)
-            if tw > 0.015:
-                v = y - d / 2
-                while v < y + d / 2 - 0.002:
-                    td = min(ts, y + d / 2 - v - 0.001)
-                    if td > 0.015:
-                        tc = scale_hex(c, random.uniform(0.975, 1.025))
-                        box(
-                            name + '.ftile',
-                            u + tw / 2 + 0.0005,
-                            v + td / 2 + 0.0005,
-                            -0.0025,
-                            tw,
-                            td,
-                            0.0025,
-                            material(tc, 'tile', 0.42),
-                            0.0008,
-                            0,
-                            False,
-                            (random.uniform(0, 2), random.uniform(0, 2)),
-                        )
-                    v += step
-            u += step
+        for u, v, tw, td in tile_grid(bath, 'floor', w, d):
+            box(name + '.ftile', x - w / 2 + u, y - d / 2 + v, -0.0025, tw, td, 0.0025,
+                tile_material(bath, 'floor', c), 0.0004, 0, False, (random.random(), random.random()))
         return
 
     # 3. Sculpted door lever handles
@@ -940,29 +965,12 @@ def build_bath_details():
             horiz = pw >= pd
             span = pw if horiz else pd
             start = (cx - pw / 2) if horiz else (cy - pd / 2)
-            tw = 0.597
-            th = 0.297
-            z = zb
-            row = 0
-            while z < zt - 0.004:
-                tile_h = min(th, zt - z - 0.002)
-                if tile_h > 0.015:
-                    offset = 0.0 if (row % 2 == 0) else -tw * 0.5
-                    u = start + offset
-                    while u < start + span - 0.004:
-                        u0 = max(u, start + 0.001)
-                        u1 = min(u + tw, start + span - 0.001)
-                        if u1 - u0 > 0.02:
-                            tc = scale_hex(wall_col, random.uniform(0.975, 1.022))
-                            tmat = material(tc, 'tile', 0.24)
-                            uv_off = (random.uniform(0, 2), random.uniform(0, 2))
-                            if horiz:
-                                box(f'{room_id}.wtile', (u0 + u1) / 2, cy, z + 0.001, u1 - u0, pd + 0.002, tile_h, tmat, 0.001, 0, False, uv_off)
-                            else:
-                                box(f'{room_id}.wtile', cx, (u0 + u1) / 2, z + 0.001, pw + 0.002, u1 - u0, tile_h, tmat, 0.001, 0, False, uv_off)
-                        u += tw + 0.0025
-                z += th + 0.0025
-                row += 1
+            for u, v, tw, th in tile_grid(bath, 'wall', span, ph):
+                tmat = tile_material(bath, 'wall', wall_col)
+                uv_off = (random.random(), random.random())
+                tx, ty = (start + u, cy) if horiz else (cx, start + u)
+                width, depth = (tw, pd + 0.002) if horiz else (pw + 0.002, tw)
+                box(f'{room_id}.wtile', tx, ty, zb + v - th / 2, width, depth, th, tmat, 0.0004, 0, False, uv_off)
 
         def split_span(start_m, end_m, fixed_m, horizontal):
             t = 0.008
@@ -1040,7 +1048,7 @@ def build_bath_details():
                 for lz in (mz - 0.014, mz + cab_h + 0.002):
                     box(f'{room_id}.mled', cx_m + lox, cy_m + loy, lz, cab_w * 0.92, 0.025, 0.012, led_mat, 0, ang)
 
-        if partition == 'glass' and basin:
+        if partition in ('glass', 'brick') and basin:
             if room_id == 'bath':
                 tub = next((b for b in house['builtIns'] if b['id'] == 'main-tub' and not b.get('hidden')), None)
                 if tub:
@@ -1048,7 +1056,9 @@ def build_bath_details():
                     px = (tub['x'] + sdir * (tub['w'] / 2 + 32)) / 1000.0
                     pz = y0m + 0.38
                     sh_h = min(1.42, ceil_h - tub['h'] / 1000.0)
-                    if sh_h > 0.25:
+                    if partition == 'brick':
+                        add_tile_span(px, pz, 0.075, 0.72, 0, min(1.18, ceil_h))
+                    elif sh_h > 0.25:
                         g = box('bath.partition', px, pz, tub['h'] / 1000.0, 0.012, 0.72, sh_h, glass_mat)
                         g.visible_shadow = False
                         box('bath.post', px, y0m + 0.02, tub['h'] / 1000.0, 0.024, 0.024, sh_h + 0.02, hw_mat, 0.002)
@@ -1057,8 +1067,11 @@ def build_bath_details():
                 anchor = x0m if abs(bx - x0m) < abs(bx - x1m) else x1m
                 sdir = 1 if anchor == x0m else -1
                 slen = min(0.86, (x1m - x0m) * 0.56)
-                py = ((wc['y'] + wc['d'] / 2 + 55) if (wc and wc['y'] < basin['y']) else (basin['y'] - basin['d'] / 2 - 55)) / 1000.0
+                py = ((basin['y'] + basin['d'] / 2 + 55) if (wc and wc['y'] < basin['y']) else (basin['y'] - basin['d'] / 2 - 55)) / 1000.0
                 px = anchor + sdir * (slen * 0.5 + 0.01)
+                if partition == 'brick':
+                    add_tile_span(px, py, slen, 0.075, 0, min(1.22, ceil_h))
+                    continue
                 sh_h = min(1.92, ceil_h)
                 g = box('ensuite.partition', px, py, 0.0, slen, 0.012, sh_h, glass_mat)
                 g.visible_shadow = False
