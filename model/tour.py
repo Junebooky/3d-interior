@@ -1686,3 +1686,20 @@ for shot in [] if os.getenv('SCENE_ONLY') == '1' else shots:
         exterior(s, out, shot)
         s.render.filepath = str(out / (name + '-window.png'))
     bpy.ops.render.render(write_still=True)
+    # Keep a per-image snapshot: camera.json may be replaced by a later room render.
+    if os.getenv('PASSES') != '1':
+        import hashlib
+        rendered = Path(s.render.filepath)
+        if rendered.is_file():
+            capture = {
+                'revision': load('camera')['revision'],
+                'camera': shot,
+                'plan': {'w': house['w'], 'd': house['d'], 'rooms': house['rooms'],
+                         'parts': [p for p in house['parts'] if p['role'] in ('wall', 'frame')]},
+                'file': rendered.name,
+                'sha256': hashlib.sha256(rendered.read_bytes()).hexdigest(),
+            }
+            meta = out / (name + '-capture.json')
+            temporary = out / (name + '-capture.json.tmp')
+            temporary.write_text(json.dumps(capture, ensure_ascii=False), encoding='utf-8')
+            temporary.replace(meta)

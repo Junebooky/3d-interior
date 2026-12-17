@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import * as T from 'three'
 import { furniture } from '../src/geometry.ts'
 import { initial, parse, flipProject } from '../src/project.ts'
-import { shot, zones, revision } from '../src/tour-data.ts'
+import { shot, zones, revision, tourStations, stationRoom, extraStations, comparableViews, tourShot } from '../src/tour-data.ts'
 import { build } from '../src/architecture.ts'
 import { walkable, walkableCamera } from '../src/checks.ts'
 import data from '../src/panoramas/base.json' with { type: 'json' }
@@ -114,5 +114,33 @@ test('high-detail catalog GLB assets exist and have valid glTF binary headers', 
     assert.ok(existsSync(file), `missing GLB asset: ${kind}`)
     const header = readFileSync(file).subarray(0, 4).toString('ascii')
     assert.equal(header, 'glTF', `invalid GLB magic for ${kind}`)
+  }
+})
+
+test('extra tour stations are stable, safe, separate, and do not alter legacy cameras',()=>{
+  for(const project of [initial(),flipProject(initial())]){
+    const h=build(project.config,project.doorWidths,project.mirrored,project.layouts[project.active].builtIns)
+    const cameras=tourStations(project)
+    assert.deepEqual(cameras,tourStations(project))
+    assert.equal(new Set(cameras.map(c=>c.id)).size,cameras.length)
+    for(const id of zones){
+      const c=cameras.find(c=>c.id===id)!
+      const {links,...camera}=c
+      const {links:legacyLinks,...legacy}=shot(project,id)
+      assert.deepEqual(camera,legacy)
+      assert.ok(legacyLinks.every(z=>links.includes(z)))
+    }
+    assert.ok(cameras.some(c=>extraStations.some(id=>id===c.id)))
+    for(const c of cameras.filter(c=>extraStations.some(id=>id===c.id))){
+      const r=h.rooms.find(v=>v.id===stationRoom(c.id))!
+      assert.ok(Math.abs(c.x-r.x)<r.w/2&&Math.abs(c.y-r.y)<r.d/2)
+      assert.ok(walkable(c,h,project.layouts[project.active].items))
+      assert.ok(cameras.filter(v=>v.id!==c.id&&stationRoom(v.id)===r.id).every(v=>Math.hypot(v.x-c.x,v.y-c.y)>=850))
+      assert.ok(c.links.includes(stationRoom(c.id)))
+      assert.deepEqual(tourShot(project,c.id),c)
+      assert.ok(comparableViews(c,{...c,yaw:c.yaw+90}))
+      assert.equal(comparableViews(c,{...c,x:c.x+51}),false)
+      assert.equal(comparableViews(c,{...c,height:c.height+51}),false)
+    }
   }
 })

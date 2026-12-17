@@ -1,6 +1,6 @@
 import { build } from './architecture.ts'
 import type { Project } from './project.ts'
-import { shot, type Zone } from './tour-data.ts'
+import { tourShot, type StationId } from './tour-data.ts'
 import { View } from './view.ts'
 
 function dataUrlToBlob(dataUrl: string) {
@@ -13,8 +13,8 @@ function dataUrlToBlob(dataUrl: string) {
 }
 
 // A throwaway camera avoids moving the editor, resetting the selection or animating its doors.
-export async function reference(project: Project, zone: Zone, height: number) {
-  const camera = shot(project, zone, height)
+export async function reference(project: Project, zone: StationId, height: number) {
+  const camera = tourShot(project, zone, height)
   const layout = project.layouts[project.active]
   const house = build(project.config, project.doorWidths, project.mirrored, layout.builtIns)
   const host = document.createElement('div')
@@ -54,8 +54,8 @@ export async function reference(project: Project, zone: Zone, height: number) {
   }
 }
 
-export async function capture360(project: Project, zone: Zone, height: number, width?: number) {
-  const camera = shot(project, zone, height)
+export async function capture360(project: Project, zone: StationId, height: number, width?: number) {
+  const camera = tourShot(project, zone, height)
   const layout = project.layouts[project.active]
   const house = build(project.config, project.doorWidths, project.mirrored, layout.builtIns)
   const host = document.createElement('div')
