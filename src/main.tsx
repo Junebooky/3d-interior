@@ -1423,7 +1423,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
                         <FinishOption key={id} variant={id} label={label} active={bath.wallTile === id}
-                          kind="tile" color={bath.wallColor} grout={bath.groutColor} size={bath.wallTileSize} onClick={() => updateBath({ wallTile: id })} />
+                          kind="tile" color={bath.wallColor} grout={bath.groutColor} groutWidth={bath.groutWidth} size={bath.wallTileSize} onClick={() => updateBath({ wallTile: id })} />
                       ))}
                     </div>
                     <p>벽 타일 규격 (mm)</p>
@@ -1442,7 +1442,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
                         <FinishOption key={id} variant={id} label={label} active={bath.floorTile === id}
-                          kind="tile" color={bath.floorColor} grout={bath.groutColor} size={bath.floorTileSize} onClick={() => updateBath({ floorTile: id })} />
+                          kind="tile" color={bath.floorColor} grout={bath.groutColor} groutWidth={bath.groutWidth} size={bath.floorTileSize} onClick={() => updateBath({ floorTile: id })} />
                       ))}
                     </div>
                     <p>바닥 타일 규격 (mm)</p>
@@ -1553,7 +1553,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                           ))}
                           {(['porcelain', 'marble', 'terrazzo'] as TilePattern[]).map((tl) => (
                             <FinishOption key={tl} kind="tile" variant={tl}
-                              color={sf?.color ?? st.overrides[surface] ?? st.wall}
+                              color={sf?.color ?? st.overrides[surface] ?? st.wall} size={sf?.tileSize} grout={sf?.groutColor} groutWidth={sf?.groutWidth}
                               label={tileLabels.find((x) => x[0] === tl)?.[1] ?? tl}
                               active={sf?.tile === tl}
                               onClick={() => updateSurface({ tile: tl })} />
