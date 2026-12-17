@@ -1,0 +1,45 @@
+.space-studio { min-width:0; }
+.space-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; padding:4px; background:#f1f4f7; border-radius:12px; margin-bottom:18px; }
+.space-tabs button { display:flex; flex-direction:column; align-items:center; gap:4px; border-radius:8px; padding:8px 2px; font-size:11px; white-space:normal; }
+.space-tabs button.on { background:white; box-shadow:0 1px 4px #172d4820; }
+.space-tabs button svg { width:17px; height:17px; }
+.space-heading,.space-selected { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.space-heading h3 { margin:0; }
+.space-subtle { color:#205ce4; font-size:11px; padding:6px; }
+.space-map { display:block; width:100%; height:auto; max-height:260px; background:#f3f5f6; border-radius:10px; margin:8px 0; }
+.space-region { fill:transparent; stroke:transparent; stroke-width:65; }
+.space-region[role=button] { cursor:pointer; }
+.space-region[role=button]:hover,.space-region[role=button]:focus-visible { fill:#245ee315; stroke:#245ee3; outline:none; }
+.space-region.selected { stroke:#245ee3; }
+.space-studio .space-help { color:#687686; font-size:11px; line-height:1.5; margin:8px 0 12px; }
+.space-room-grid,.space-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:8px 0 16px; }
+.space-choices.two { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.space-room-grid button,.space-choices button { min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:9px 3px; font-size:11px; border:1px solid #dfe5e9; border-radius:10px; background:#fff; white-space:normal; word-break:keep-all; text-align:center; }
+.space-room-grid button.on,.space-choices button.on { border-color:#245ee3; background:#edf4ff; color:#205ce4; }
+.space-room-grid button svg { width:22px; height:22px; }
+.space-choices button svg { display:block; width:100%; height:auto; background:#f1f3f4; border-radius:6px; margin:0; }
+.space-selected { background:#f3f6fa; border-radius:11px; padding:12px; margin:12px 0; }
+.space-selected b,.space-selected small { display:block; }
+.space-selected small { font-size:10px; color:#677686; margin-top:4px; }
+.space-selected button { display:flex; align-items:center; gap:2px; color:#205ce4; white-space:nowrap; font-size:12px; }
+.space-selected button svg { width:14px; height:14px; }
+.space-switch { display:flex; align-items:center; gap:9px; padding:10px 0; border-bottom:1px solid #eef1f3; font-size:12px; }
+.space-switch svg { width:18px; height:18px; color:#627485; }
+.space-switch span { flex:1; }
+.space-switch input { appearance:none; width:36px; height:21px; border:0; border-radius:20px; background:#b8c1ca; cursor:pointer; position:relative; flex:none; }
+.space-switch input::after { content:''; position:absolute; left:3px; top:3px; width:15px; height:15px; background:white; border-radius:50%; transition:transform .16s; }
+.space-switch input:checked { background:#245ee3; }
+.space-switch input:checked::after { transform:translateX(15px); }
+.space-filter { display:grid; gap:6px; font-size:12px; }
+.space-filter select { width:100%; }
+button.space-action { display:flex; align-items:center; gap:9px; width:100%; min-width:0; border-bottom:1px solid #edf0f3; padding:9px 2px; text-align:left; white-space:normal; font-size:12px; }
+button.space-action > svg:first-child { width:40px; height:40px; background:#f1f3f5; border-radius:8px; padding:5px; flex:none; color:#67798b; }
+button.space-action > span { flex:1; min-width:0; overflow-wrap:anywhere; }
+button.space-action small { display:block; margin-top:4px; font-size:10px; color:#687686; }
+button.space-action.collision small,button.space-action.collision > svg:last-child { color:#d74134; }
+button.space-action > svg:last-child { width:15px; height:15px; flex:none; }
+.space-studio button:focus-visible,.space-studio input:focus-visible { outline:2px solid #245ee3; outline-offset:2px; }
+.space-plan { margin-top:20px; }
+.space-plan summary { padding-bottom:4px; color:#516376; font-size:12px; }
+@media(max-width:760px) { .space-map { max-height:210px; } .space-tabs { position:sticky; top:0; z-index:1; } }
+@media(prefers-reduced-motion:reduce) { .space-switch input::after { transition:none; } }
