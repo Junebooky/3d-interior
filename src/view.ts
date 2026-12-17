@@ -41,6 +41,7 @@ import {
 } from './geometry.ts'
 import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, itemZ, type Layout } from './project.ts'
 import { ResidentSim } from './residents.ts'
+import type { MapPose } from './map-data.ts'
 export type ViewState = {
   house: House
   layout: Layout
@@ -86,23 +87,24 @@ export class View {
     setBayCoverOpen: (open) => this.setBayCoverOpen(open),
   })
   activeDoor = ''
-  private poseListeners = new Set<(p: {x:number;y:number;yaw:number;walk:boolean})=>void>()
+  private poseListeners = new Set<(p:MapPose)=>void>()
   private lastPose = ''
   private roomMotion?: {from:Point;to:Point;fromScale:number;toScale:number;start:number}
   private cutMotion?: {from:number;to:number;start:number}
   private visibleCut = 0
-  subscribePose(fn:(p:{x:number;y:number;yaw:number;walk:boolean})=>void) {
+  subscribePose(fn:(p:MapPose)=>void) {
     this.poseListeners.add(fn)
     if(this.state) fn(this.pose())
     return ()=>{this.poseListeners.delete(fn)}
   }
   private pose() {
     const walk=this.state.mode==='walk'
-    return {...(walk?this.eye:this.target),yaw:this.yaw,walk}
+    const fov=walk?2*Math.atan(Math.tan(this.walk.getEffectiveFOV()*Math.PI/360)*this.walk.aspect)*180/Math.PI:undefined
+    return {...(walk?this.eye:this.target),yaw:this.yaw,walk,fov}
   }
   private emitPose() {
     if(!this.poseListeners.size)return
-    const p=this.pose(),key=[p.walk,Math.round(p.x),Math.round(p.y),p.yaw.toFixed(3)].join(':')
+    const p=this.pose(),key=[p.walk,Math.round(p.x),Math.round(p.y),p.yaw.toFixed(3),p.fov?.toFixed(1)].join(':')
     if(key===this.lastPose)return
     this.lastPose=key
     for(const listener of this.poseListeners)listener(p)
@@ -121,6 +123,17 @@ export class View {
       this.renderer.domElement.getAnimations().forEach(a=>a.cancel())
       this.renderer.domElement.animate([{opacity:.35},{opacity:1}],{duration:220,easing:'ease-out'})
     }
+    return true
+  }
+  focusStation(id:string,point:{x:number;y:number;yaw:number}) {
+    const r=this.state?.house.rooms.find(r=>r.id===id)
+    if(this.state?.mode!=='walk'||!r||!Number.isFinite(point.x)||!Number.isFinite(point.y)||!Number.isFinite(point.yaw)||Math.abs(point.x-r.x)>=r.w/2||Math.abs(point.y-r.y)>=r.d/2||!walkableCamera(point,this.state.house))return this.focusRoom(id)
+    this.roomMotion=undefined
+    this.eye={x:point.x,y:point.y}
+    this.yaw=point.yaw
+    this.pitch=-.12
+    this.walk.zoom=1
+    this.request()
     return true
   }
   private updateCut(now:number) {
