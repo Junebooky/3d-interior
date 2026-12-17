@@ -1,13 +1,16 @@
 import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plugin } from 'vite'
 import { catalog, parse } from '../src/project.ts'
-import { revision, zones as allZones, type Zone } from '../src/tour-data.ts'
+import { revision, zones as allZones, type Zone, type shot } from '../src/tour-data.ts'
+
+import type { MapPlan } from '../src/map-data.ts'
 
 const execFileAsync = promisify(execFile)
 
@@ -81,6 +84,16 @@ function runBlender(blenderPath: string, envVars: Record<string, string>) {
       else rejectRender(new Error(`Blender 렌더 실패 (${code}): ${stderr.slice(-240)}`))
     })
   })
+}
+type RenderCapture={revision:string;camera:ReturnType<typeof shot>;plan:MapPlan;file:string;sha256:string}
+function verifiedCapture(dir:string,id:Zone) {
+  try {
+    const capture=JSON.parse(readFileSync(resolve(dir,id+'-capture.json'),'utf8')) as RenderCapture
+    if(![id+'.png',id+'-window.png'].includes(capture.file)||capture.camera.id!==id||!capture.revision||!Number.isFinite(capture.camera.x)||!Number.isFinite(capture.camera.y)||!Number.isFinite(capture.camera.height)||!Number.isFinite(capture.camera.yaw)||!Array.isArray(capture.plan.rooms)||!Array.isArray(capture.plan.parts)||!Number.isFinite(capture.plan.w)||!Number.isFinite(capture.plan.d))return undefined
+    const path=resolve(dir,capture.file)
+    if(createHash('sha256').update(readFileSync(path)).digest('hex')!==capture.sha256)return undefined
+    return {capture,path}
+  }catch{return undefined}
 }
 const WINDOW_ROOMS = new Set<Zone>(['living', 'kitchen', 'master', 'west', 'east'])
 
@@ -179,50 +192,20 @@ export function tourRenderBridge(): Plugin {
       }
       if (url === '/api/render-tour/artifacts' && req.method === 'GET') {
         try {
-          const tourDir = resolve('artifacts/tour')
-          const auditPath = resolve(tourDir, 'asset-audit.json')
-          const camPath = resolve(tourDir, 'camera.json')
-          if (!existsSync(auditPath) || !existsSync(camPath)) {
-            sendJson(res, 200, { ok: false, results: [] })
-            return
+          const tourDir=resolve('artifacts/tour')
+          const results:{id:Zone;width:number;dataUrl:string;capture:RenderCapture}[]=[]
+          // Legacy images stay on disk; without per-image metadata they cannot safely be auto-linked.
+          for(const id of allZones){
+            const verified=verifiedCapture(tourDir,id)
+            if(!verified)continue
+            try {
+              const jpg=resolve(tourDir,id+'-map-verified.jpg')
+              const dataUrl=await pngToJpegBase64(verified.path,jpg,93)
+              results.push({id,width:0,dataUrl,capture:verified.capture})
+            }catch{/* Keep other validated rooms available. */}
           }
-          const audit = JSON.parse(readFileSync(auditPath, 'utf8')) as { revision?: string }
-          const camDoc = JSON.parse(readFileSync(camPath, 'utf8')) as { revision?: string; layoutId?: string }
-          const results: { id: Zone; width: number; dataUrl: string }[] = []
-          for (const z of allZones) {
-            const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
-            const plainJpg = resolve(tourDir, `${z}.jpg`)
-            const winPng = resolve(tourDir, `${z}-window.png`)
-            const rawPng = resolve(tourDir, `${z}.png`)
-            if (existsSync(tourJpg)) {
-              results.push({
-                id: z,
-                width: 0,
-                dataUrl: 'data:image/jpeg;base64,' + readFileSync(tourJpg).toString('base64'),
-              })
-            } else if (existsSync(plainJpg)) {
-              results.push({
-                id: z,
-                width: 0,
-                dataUrl: 'data:image/jpeg;base64,' + readFileSync(plainJpg).toString('base64'),
-              })
-            } else if (existsSync(winPng)) {
-              const dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
-              results.push({ id: z, width: 0, dataUrl })
-            } else if (existsSync(rawPng)) {
-              const dataUrl = await pngToJpegBase64(rawPng, tourJpg, 93)
-              results.push({ id: z, width: 0, dataUrl })
-            }
-          }
-          sendJson(res, 200, {
-            ok: results.length > 0,
-            revision: audit.revision ?? camDoc.revision ?? '',
-            layoutId: camDoc.layoutId ?? '',
-            results,
-          })
-        } catch {
-          sendJson(res, 200, { ok: false, results: [] })
-        }
+          sendJson(res,200,{ok:results.length>0,results})
+        }catch{sendJson(res,200,{ok:false,results:[]})}
         return
       }
       if (url === '/api/render-tour' && req.method === 'POST') {
@@ -257,7 +240,7 @@ export function tourRenderBridge(): Plugin {
           writeFileSync(reqPath, JSON.stringify(project))
 
           for (const z of targetZones) {
-            for (const suffix of ['.png', '.jpg', '-window.png', '-tour.jpg']) {
+            for (const suffix of ['.png', '.jpg', '-window.png', '-tour.jpg', '-capture.json', '-map-verified.jpg']) {
               const p = resolve(tourDir, `${z}${suffix}`)
               if (existsSync(p)) rmSync(p, { force: true })
             }
@@ -283,7 +266,7 @@ export function tourRenderBridge(): Plugin {
             clearInterval(poll)
           }
 
-          const results: { id: Zone; width: number; dataUrl: string }[] = []
+          const results: { id: Zone; width: number; dataUrl: string; capture:RenderCapture }[] = []
           for (const z of targetZones) {
             const pngPath = resolve(tourDir, `${z}.png`)
             const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
@@ -299,7 +282,9 @@ export function tourRenderBridge(): Plugin {
               const winPng = resolve(tourDir, `${z}-window.png`)
               if (existsSync(winPng)) dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
             }
-            results.push({ id: z, width, dataUrl })
+            const verified=verifiedCapture(tourDir,z)
+            if(!verified||verified.capture.revision!==revision(project))throw new Error('촬영 위치 정보가 일치하지 않아요.')
+            results.push({ id: z, width, dataUrl, capture:verified.capture })
           }
           if (results.length !== targetZones.length) throw new Error('일부 공간의 렌더 결과가 누락됐어요.')
           const audit = JSON.parse(readFileSync(resolve(tourDir, 'asset-audit.json'), 'utf8'))
