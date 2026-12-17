@@ -1477,7 +1477,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       />
                     </label>
                     <h3>욕실 설비 디자인</h3>
-                    <p>두 욕실에 함께 적용해요. 욕조는 공용 욕실에만 있어요. 설비 위치와 치수는 그대로 유지해요.</p>
+                    <p>두 욕실에 함께 적용해요. 욕조는 공용 욕실에만 있어요. 설비 위치와 치수는 그대로 유지해요. 기준 모델 이미지는 공용 욕실의 기본 치수와 니켈 수전을 기준으로 촬영해요.</p>
                     {fixtureKeys.map(k=>(
                       <div key={k}>
                         <p>{fixtureTitles[k]}</p>
@@ -1553,7 +1553,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                           ))}
                           {(['porcelain', 'marble', 'terrazzo'] as TilePattern[]).map((tl) => (
                             <FinishOption key={tl} kind="tile" variant={tl}
-                              color={sf?.color ?? st.overrides[surface] ?? st.wall} size={sf?.tileSize} grout={sf?.groutColor} groutWidth={sf?.groutWidth}
+                              color={sf?.color ?? st.overrides[surface] ?? st.wall} size={sf?.tileSize} grout={sf?.groutColor??bath.groutColor} groutWidth={sf?.groutWidth??bath.groutWidth}
                               label={tileLabels.find((x) => x[0] === tl)?.[1] ?? tl}
                               active={sf?.tile === tl}
                               onClick={() => updateSurface({ tile: tl })} />
