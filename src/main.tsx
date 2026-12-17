@@ -1,3 +1,4 @@
+import {PlanStudio} from './PlanStudio.tsx'
 import {assetKey,axes,instantiate,type Asset} from './assets.ts'
 import { PhotoTour } from './PhotoTour.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
@@ -1136,6 +1137,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             )}
             {tool === 'space' && (
               <>
+                <PlanStudio assets={project.assets ?? []} />
                 <h3>평면 방향</h3>
                 <button
                   className="wide"

@@ -499,7 +499,7 @@ export function PhotoTour({
       const resp = await fetch('/api/render-tour', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project, zones: targetZones, height, quality }),
+        body: JSON.stringify({ project: { ...project, assets: undefined }, zones: targetZones, height, quality }),
       })
       const json = (await resp.json()) as {
         ok?: boolean

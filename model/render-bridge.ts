@@ -1,3 +1,5 @@
+import {mkdtempSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -89,6 +91,48 @@ export function tourRenderBridge(): Plugin {
   const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
     middlewares.use(async (req, res, next) => {
       const url = (req.url ?? '').split('?')[0]
+      if (url === '/api/plan-preview' && req.method === 'POST') {
+        if (
+          !req.headers['content-type']?.startsWith('application/json') ||
+          !['http://' + req.headers.host, 'https://' + req.headers.host].includes(req.headers.origin ?? '')
+        ) {
+          return sendJson(res, 403, { error: '로컬 편집기에서 실행하세요.' })
+        }
+        const blender = findBlender()
+        if (!blender || busy)
+          return sendJson(res, 409, {
+            error: busy ? '렌더링이 진행 중이에요.' : 'Blender 설치를 확인해 주세요.',
+          })
+        busy = true
+        let dir = ''
+        try {
+          const { drawing, station } = await readJsonBody(req)
+          if (!Number.isInteger(station) || Number(station) < 0 || Number(station) > 599) throw Error()
+          dir = mkdtempSync(resolve(tmpdir(), 'home-preview-'))
+          const input = resolve(dir, 'plan.json')
+          writeFileSync(input, JSON.stringify(drawing))
+          await execFileAsync(process.execPath, ['tools/plan.ts', input, '--vr'], {
+            env: {
+              ...process.env,
+              PLAN_TEMP: dir,
+              PLAN_STATION: String(station),
+              BLENDER_PATH: blender,
+              WIDTH: '2048',
+              SAMPLES: '16',
+              EYE_MM: '1600',
+            },
+            maxBuffer: 8 * 1024 * 1024,
+          })
+          const data = readFileSync(resolve(dir, 'floor-' + station + '-1600-2048.jpg'))
+          sendJson(res, 200, { photo: 'data:image/jpeg;base64,' + data.toString('base64') })
+        } catch {
+          sendJson(res, 400, { error: '촬영에 실패했어요. 바닥과 카메라 위치, Blender 설정을 확인하세요.' })
+        } finally {
+          busy = false
+          if (dir) rmSync(dir, { recursive: true, force: true })
+        }
+        return
+      }
       if (url === '/api/render-tour/status' && req.method === 'GET') {
         const blenderPath = findBlender()
         sendJson(res, 200, { available: !!blenderPath, busy, ...progress })

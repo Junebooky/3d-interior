@@ -8,6 +8,7 @@
   },
   "scripts": {
     "asset:build": "node tools/product.ts",
+    "plan:build": "node tools/plan.ts",
     "dev": "vite",
     "test": "node --test tests/*.test.ts",
     "e2e": "playwright test",
