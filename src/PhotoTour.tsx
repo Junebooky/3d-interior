@@ -205,7 +205,7 @@ export function PhotoTour({
 }: {
   project: Project
   close: () => void
-  live: (id: Zone, headset: boolean) => void
+  live: (id: Zone, headset: boolean, station?: {x:number;y:number;yaw:number}) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     host = useRef<HTMLDivElement>(null),
@@ -546,6 +546,10 @@ export function PhotoTour({
       setRenderMsg('')
     }
   }
+  const toLive=(headset:boolean)=>{
+    const station=sameMapGeometry(plan,currentPlan)?{x:point.x,y:point.y,yaw:viewer.current?.getPosition().yaw??point.yaw*rad}:undefined
+    live(id,headset,station)
+  }
   const exit = () => {
     if (document.fullscreenElement) void document.exitFullscreen()
     close()
@@ -700,10 +704,10 @@ export function PhotoTour({
                     )
                   })}
                 </div>
-                <button title="실시간 3D" aria-label="실시간 3D" onClick={() => live(id, false)}>
+                <button title="실시간 3D" aria-label="실시간 3D" onClick={() => toLive(false)}>
                   <Move3d />
                 </button>
-                <button title="WebXR 헤드셋" aria-label="WebXR 헤드셋" onClick={() => live(id, true)}>
+                <button title="WebXR 헤드셋" aria-label="WebXR 헤드셋" onClick={() => toLive(true)}>
                   <Glasses />
                 </button>
               </div>
