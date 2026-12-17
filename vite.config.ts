@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
+import { studioImages } from './tools/studio-cache.ts'
 import { tourRenderBridge } from './model/render-bridge.ts'
 export default defineConfig({
   resolve: { dedupe: ['three'] },
   plugins: [
     viteSingleFile(),
+    {
+      name:'asset-studio-catalog',
+      resolveId(id){if(id==='virtual:asset-studio')return '\0'+id},
+      load(id){if(id==='\0virtual:asset-studio')return 'export default '+JSON.stringify(studioImages())},
+    },
     tourRenderBridge(),
     {
       name: 'license-notices',

@@ -1,9 +1,13 @@
-import type { ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
+import studioImages from 'virtual:asset-studio'
+import { studioSpec } from './asset-studio.ts'
+import { materialSwatch } from './materials.ts'
+import type { TileSize } from './project.ts'
 import type { FixtureKey } from './fixture-options.ts'
 import './finish-options.css'
 
 type Kind = FixtureKey | 'wallpaper' | 'tile' | 'size' | 'hardware' | 'partition' | 'led' | 'shelf'
-type PreviewProps = { kind: Kind; variant: string; color?: string; grout?: string; size?: string }
+type PreviewProps = { kind: Kind; variant: string; color?: string; grout?: string; size?: string; groutWidth?: number }
 
 const metal: Record<string,string> = { chrome:'#aebbc1', nickel:'#9b9991', black:'#35383b', gold:'#bf9b63' }
 const porcelain = '#fffefa', edge = '#8c9599', oak = '#bc9168'
@@ -90,8 +94,22 @@ export function FinishPreview({kind,variant,color,grout='#f6f4f0',size='600x600'
 }
 
 export function FinishOption({label,active,onClick,...preview}: PreviewProps & {label:string;active:boolean;onClick:()=>void}) {
-  return <button type="button" className={'finish-option'+(active?' on':'')} aria-pressed={active} onClick={onClick}>
-    <span className="finish-option-image"><FinishPreview {...preview}/>{active&&<span className="finish-option-check" aria-hidden="true">✓</span>}</span>
+  const spec=studioSpec(preview.kind,preview.variant)
+  const render=spec?.render?studioImages[spec.id]:undefined
+  const swatch=useMemo(()=>{
+    if(preview.kind!=='wallpaper'&&preview.kind!=='tile')return
+    try{return materialSwatch(preview.kind,preview.variant,preview.color??'#e9e4dc',preview.size as TileSize|undefined,preview.grout,preview.groutWidth)}catch{return undefined}
+  },[preview.kind,preview.variant,preview.color,preview.size,preview.grout,preview.groutWidth])
+  const src=render??swatch
+  const [failed,setFailed]=useState<string>()
+  const show=!!src&&failed!==src
+  const type=show?(render?'render':'material'):'diagram'
+  return <button type="button" className={'finish-option'+(active?' on':'')} aria-pressed={active} onClick={onClick} data-preview={type}>
+    <span className="finish-option-image">
+      {show?<img className="finish-preview" src={src} alt="" loading="lazy" decoding="async" onError={()=>setFailed(src)}/>:<FinishPreview {...preview}/>}
+      {active&&<span className="finish-option-check" aria-hidden="true">✓</span>}
+    </span>
     <span className="finish-option-label">{label}</span>
+    {show&&<span className="finish-option-source" aria-hidden="true">{render?'기준 모델':'재질 샘플'}</span>}
   </button>
 }

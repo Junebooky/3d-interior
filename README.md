@@ -137,3 +137,31 @@ npm run e2e
 - **ChatGPT에서 분석하기**를 펼쳐 요청문을 복사하고 제품 사진과 함께 직접 전달하세요. 받은 JSON 객체를 붙여넣으면 분류, 소재, 색, 치수 후보를 검토할 수 있습니다. 별도로 Ollama의 이미지 입력 모델을 로컬에서 실행 중이면 서버 시작 전에 STUDIO_VISION_MODEL을 설치한 모델명으로 설정해 **로컬 AI 모델 추천**을 사용할 수 있습니다. 이 버튼은 127.0.0.1의 11434 포트를 사용합니다. 두 방식 모두 기존 모델 중 하나를 선택하며 보이지 않는 면까지 복원하지 않습니다.
 - 도면 분석은 벽 감지 전에 실행하세요. 인식 숫자를 누르면 원본 위치가 표시됩니다. 해당 수평 또는 수직 치수선의 두 끝점을 찍고 숫자를 확인하면 축별 배율이 계산됩니다. 치수가 잘못 연결되면 전체 크기가 달라지므로 가로와 세로 모두 확인하세요.
 - 검증 명령은 `python3 -m unittest discover -s tests -p test_analysis.py`와 `TEST_OCR=1 npx playwright test tests/analysis.spec.ts`입니다. 후자는 빌드 후 실행합니다.
+
+## Asset Studio V1 — 마감 옵션 카탈로그
+
+기존 마감 카드의 SVG는 항상 대체 이미지로 유지합니다. 생성된 WebP와 GLB의 해시 및 현재 입력 모델을 검증한 뒤, Vite가 WebP를 단일 HTML에 포함합니다. 별도 이미지 서버나 외부 상품 사진은 사용하지 않습니다.
+
+- 기본 공용 욕실의 18개 설비 옵션 중 실제 형상이 있는 17개와 금속 수전 마감 4개(총 21개)를 렌더링합니다. 샤워기 없음은 SVG를 유지합니다.
+- 기존 `fixtureParts`와 Cycles의 설비/거울장 생성 함수를 그대로 사용합니다. 기준 치수·니켈 수전(금속 마감 카드는 해당 마감)·LED 꺼짐 상태를 사용하므로 실제 편집된 치수와 색상에 대한 맞춤 렌더는 아닙니다. 카드에 기준 모델이라고 표시합니다.
+- 벽지와 타일은 편집기의 PBR base-color 캔버스를 현재 색상·타일 크기·줄눈에 맞춰 보여줍니다. Cycles 조명/범프까지 반영한 실사 렌더가 아니라 재질 샘플입니다. 사진 마감, 파티션, LED, 선반, 타일 규격은 기존 선택 방식을 유지합니다.
+- GLB는 스튜디오 배경 없이 분리된 Blender 모델을 내보냅니다. Blender 절차적 재질이 GLB에 모두 재현되는 것은 아니며, 기존 3D/VR 모델을 교체하지 않습니다.
+
+### 로컬 실행
+
+Node 22.18 이상, Blender, Python 3 + Pillow(WebP 지원)가 필요합니다. Blender가 PATH에 없으면 `BLENDER_PATH`, Python은 `PYTHON_PATH`로 지정할 수 있습니다.
+
+```sh
+npm ci
+npm run asset:studio -- --only basin.standard,basin.floating,basin.oak
+npm run asset:studio
+npm run asset:studio -- --only basin.oak --detail
+npm run asset:studio -- --check
+npm run test
+npm run build
+npm run e2e
+```
+
+기본 512px, `--detail` 1024px. 결과는 `artifacts/asset-studio/<fingerprint>/`의 thumbnail.webp, detail.glb, audit.json과 manifest.json에 저장합니다. 프로젝트 파일과 기존 VR 렌더 경로는 수정하지 않습니다. 같은 입력/렌더러/해상도는 캐시를 재사용하고 공통 렌더러 변경 시 안전하게 다시 생성합니다. 렌더 실패 시 기존 manifest는 보존되며, 검증 실패/구버전 항목은 SVG로 대체됩니다. `--check`는 Blender 없이도 누락/구버전/손상 파일을 확인합니다. 생성 후 Vite 개발 서버를 재시작하거나 다시 빌드하세요. 비정상 종료 후 남은 .lock은 다른 생성 프로세스가 없음을 확인한 뒤 수동 제거합니다.
+
+가구 제품 링크·스크린샷 등록, 맞춤 치수 렌더, 가구/공간 탭 통합 카탈로그는 후속 단계입니다.
