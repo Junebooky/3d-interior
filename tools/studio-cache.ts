@@ -23,10 +23,10 @@ export function readManifest(source:string):StudioManifest {
   }catch{/* No generated catalog yet. */}
   return {version:studioVersion,source,entries:{}}
 }
-export function validFiles(e:StudioEntry):Buffer|undefined{
+export function validFiles(e:StudioEntry,root=studioRoot):Buffer|undefined{
   if(!validStudioEntry(e,e.id))return
   try{
-    const dir=join(studioRoot,e.fingerprint)
+    const dir=join(root,e.fingerprint)
     const image=readFileSync(join(dir,'thumbnail.webp')),model=readFileSync(join(dir,'detail.glb'))
     if(image.length<20||image.toString('ascii',0,4)!=='RIFF'||image.toString('ascii',8,12)!=='WEBP'||
       model.length<20||model.toString('ascii',0,4)!=='glTF'||model.readUInt32LE(4)!==2||model.readUInt32LE(8)!==model.length)return
