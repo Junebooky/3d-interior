@@ -2,7 +2,7 @@ import { corners, type House, type Rect, type Room, type Part } from './architec
 
 export type MapPlan = {w:number;d:number;rooms:Room[];parts:Part[];builtIns?:House['builtIns']}
 export type MapPose = {x:number;y:number;yaw:number;walk:boolean;fov?:number}
-export type MapStation = {id:string;x:number;y:number}
+export type MapStation = {id:string;x:number;y:number;label?:string}
 export type MapBounds = {x:number;y:number;w:number;h:number}
 export const roomList = (h:MapPlan) => h.rooms.filter(r=>!['niche','utilityNorth'].includes(r.id))
 export function roomAt(plan:MapPlan,p?:{x:number;y:number}) {
