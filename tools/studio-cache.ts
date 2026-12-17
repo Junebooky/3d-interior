@@ -1,11 +1,24 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { resolve, join } from 'node:path'
-import { studioVersion, validStudioEntry, type StudioManifest, type StudioEntry } from '../src/asset-studio.ts'
+import { studioVersion, validStudioEntry, type StudioManifest, type StudioEntry, studioSpecs, type StudioSpec } from '../src/asset-studio.ts'
+
+import { build, defaults } from '../src/architecture.ts'
+import { fixtureParts } from '../src/fixtures.ts'
+import { defaultBath, style } from '../src/project.ts'
+import type { Fixtures } from '../src/fixture-options.ts'
+
+export function studioInput(spec:StudioSpec){
+  const house=build(defaults,{},false)
+  const fixtures:Fixtures=spec.kind==='hardware'?{}:{[spec.kind]:spec.variant} as Fixtures
+  const bath={...defaultBath(),hardware:spec.hardware,fixtures,mirrorLed:false}
+  const shell={...house,parts:fixtureParts(house,fixtures),style:{...style(),bath}}
+  return {shell,inputSha:digest(JSON.stringify({spec,shell}))}
+}
 
 export const studioRoot=resolve('artifacts/asset-studio')
 export const digest=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex')
-const sources=['src/asset-studio.ts','src/fixture-options.ts','src/fixtures.ts','src/architecture.ts','src/finishes.ts','src/project.ts','model/apartment.schema.json','model/palette.json','model/tour.py','model/material_maps.py','model/studio_render.py','tools/asset-studio.ts','tools/studio-cache.ts']
+const sources=['model/palette.json','model/tour.py','model/material_maps.py','model/studio_render.py','tools/asset-studio.ts','tools/studio-cache.ts']
 function files(dir:string):string[]{
   if(!existsSync(dir))return []
   return readdirSync(dir).sort().flatMap(name=>{
@@ -39,6 +52,8 @@ export function studioImages():Record<string,string>{
   const images:Record<string,string>={}
   for(const [id,e] of Object.entries(m.entries)){
     if(!validStudioEntry(e,id))continue
+    const spec=studioSpecs.find(s=>s.id===id)!
+    if(e.inputSha!==studioInput(spec).inputSha)continue
     const image=validFiles(e)
     if(image)images[id]='data:image/webp;base64,'+image.toString('base64')
   }
