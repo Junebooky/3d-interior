@@ -520,7 +520,7 @@ export function PhotoTour({
       const json = (await resp.json()) as {
         ok?: boolean
         error?: string
-        results?: { id: Zone; width: number; dataUrl: string }[]
+        results?: RenderResult[]
       }
       if (!resp.ok || !json.ok || !json.results?.length) {
         throw new Error(json.error || 'Blender 렌더링 결과를 받지 못했어요.')
@@ -707,10 +707,10 @@ export function PhotoTour({
                     )
                   })}
                 </div>
-                <button title="실시간 3D" aria-label="실시간 3D" onClick={() => toLive(false)}>
+                <button title="실시간 3D" aria-label="실시간 3D" disabled={loading||saving||blenderBusy} onClick={() => toLive(false)}>
                   <Move3d />
                 </button>
-                <button title="WebXR 헤드셋" aria-label="WebXR 헤드셋" onClick={() => toLive(true)}>
+                <button title="WebXR 헤드셋" aria-label="WebXR 헤드셋" disabled={loading||saving||blenderBusy} onClick={() => toLive(true)}>
                   <Glasses />
                 </button>
               </div>
