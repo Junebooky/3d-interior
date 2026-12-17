@@ -14,7 +14,9 @@ from mathutils import Euler, Vector
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-out = root.parent / 'artifacts/tour'
+studio_dir = os.getenv('HOME_STUDIO_CATALOG_INPUT')
+out = Path(studio_dir) if studio_dir else root.parent / 'artifacts/tour'
+studio = json.loads((out / 'studio.json').read_text()) if studio_dir else None
 load = lambda name: json.loads((out / (name + '.json')).read_text())
 house, shots, items = load('shell'), load('camera')['cameras'], load('furniture')
 style = house['style']
@@ -23,7 +25,7 @@ style = house['style']
 sys.path.insert(0, str(root))
 from material_maps import ensure_material_maps
 
-generated_maps = ensure_material_maps(out / 'material-maps')
+generated_maps = ensure_material_maps((root.parent / 'artifacts/asset-studio' if studio else out) / 'material-maps')
 palette = json.loads((root / 'palette.json').read_text())
 palette.update({k: style[k] for k in ('wall', 'oak', 'ceiling')})
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -130,7 +132,7 @@ wl(sky_mix.outputs['Result'], bg.inputs['Color'])
 bg.inputs['Strength'].default_value = float(os.getenv('SKY_STRENGTH', '1.45'))
 
 # Subtle real-camera lens bloom around bright daylight windows (disabled during multilayer EXR pass export)
-if os.getenv('PASSES') != '1' and os.getenv('NO_BLOOM') != '1':
+if not studio and os.getenv('PASSES') != '1' and os.getenv('NO_BLOOM') != '1':
     s.use_nodes = True
     cnt = s.node_tree
     cnt.nodes.clear()
@@ -570,8 +572,26 @@ def build_sculpted_toilet(prefix, seat_p, tank_p, mat_china, mat_chrome):
         box(f'{prefix}.flush_btn', tx, ty, th + 0.002, 0.048, 0.032, 0.006, mat_chrome, 0.002, 0, True)
 
 
+def studio_part(p):
+    if not studio:
+        return True
+    kind = studio['kind']
+    name = p['id']
+    if kind == 'mirror':
+        return False
+    if kind in ('tap', 'hardware'):
+        return name == 'main-basin.tap' or name in [
+            'main-basin.design-' + key for key in ('stem','spout','nozzle','lever')
+        ]
+    if kind == 'shower':
+        return name.startswith('main-shower.')
+    return name.startswith('main-' + kind + '.')
+
+
 wc_parts = {}
 for p in house['parts']:
+    if not studio_part(p):
+        continue
     if p['id'].startswith(('main-wc.', 'en-wc.')):
         pre, sub = p['id'].split('.', 1)
         wc_parts.setdefault(pre, {})[sub] = p
@@ -817,11 +837,12 @@ def part(p):
 
 
 for p in house['parts']:
-    part(p)
+    if studio_part(p):
+        part(p)
 
 # Sculpted kitchen faucet + contoured skirted porcelain toilets
 tap_p = next((p for p in house['parts'] if p['id'] == 'counter-n.tap'), None)
-if tap_p:
+if tap_p and not studio:
     build_gooseneck_kitchen_faucet(
         tap_p['x'] / 1000.0,
         tap_p['y'] / 1000.0,
@@ -923,7 +944,8 @@ def build_living_architectural_details():
     # Kitchen uses the architectural wall finish directly, including the window returns.
 
 
-build_living_architectural_details()
+if not studio:
+    build_living_architectural_details()
 
 
 def build_bath_details():
@@ -947,7 +969,7 @@ def build_bath_details():
     ceil_h = house['config']['height'] / 1000.0
     door_top = house['config']['doorTop'] / 1000.0
 
-    for room_id in ('bath', 'ensuite'):
+    for room_id in (('bath',) if studio else ('bath', 'ensuite')):
         r = next((rm for rm in house['rooms'] if rm['id'] == room_id), None)
         if not r:
             continue
@@ -1022,10 +1044,11 @@ def build_bath_details():
                 else:
                     add_tile_span(fixed_m, (a + b) / 2, t, b - a, door_top, ceil_h)
 
-        split_span(x0m, x1m, y0m + 0.004, True)
-        split_span(x0m, x1m, y1m - 0.004, True)
-        split_span(y0m, y1m, x0m + 0.004, False)
-        split_span(y0m, y1m, x1m - 0.004, False)
+        if not studio:
+            split_span(x0m, x1m, y0m + 0.004, True)
+            split_span(x0m, x1m, y1m - 0.004, True)
+            split_span(y0m, y1m, x0m + 0.004, False)
+            split_span(y0m, y1m, x1m - 0.004, False)
 
         basin_id = 'main-basin' if room_id == 'bath' else 'en-basin'
         basin = next((b for b in house['builtIns'] if b['id'] == basin_id and not b.get('hidden')), None)
@@ -1077,7 +1100,7 @@ def build_bath_details():
                 for lz in (mz - 0.014, mz + cab_h + 0.002):
                     box(f'{room_id}.mled', cx_m + lox, cy_m + loy, lz, cab_w * 0.92, 0.025, 0.012, led_mat, 0, ang)
 
-        if partition in ('glass', 'brick') and basin:
+        if not studio and partition in ('glass', 'brick') and basin:
             if room_id == 'bath':
                 tub = next((b for b in house['builtIns'] if b['id'] == 'main-tub' and not b.get('hidden')), None)
                 if tub:
@@ -1107,7 +1130,12 @@ def build_bath_details():
                 box('ensuite.post', anchor + sdir * 0.02, py, 0.0, 0.024, 0.024, sh_h, hw_mat, 0.002)
 
 
-build_bath_details()
+if not studio or studio['kind'] == 'mirror':
+    build_bath_details()
+if studio:
+    from studio_render import render_studio
+    render_studio(out, studio)
+    sys.exit(0)
 
 # Opt-in high-precision GLB furniture replacement system
 asset_dir = root / 'assets' / 'furniture'

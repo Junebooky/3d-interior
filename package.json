@@ -15,7 +15,8 @@
     "e2e": "playwright test",
     "build": "tsc --noEmit && vite build",
     "model": "node model/compile.ts && blender -b -t 5 --factory-startup --python-exit-code 1 -P model/build.py",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "asset:studio": "node tools/asset-studio.ts"
   },
   "dependencies": {
     "@photo-sphere-viewer/core": "^5.14.0",

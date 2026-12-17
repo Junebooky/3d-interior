@@ -410,3 +410,26 @@ export function createWoodBumpMap(rx = 1, ry = 1) {
   }
   return toTex(canvas, false, rx, ry)
 }
+
+// UI swatches use the same base-color canvas and physical repeat as the editor.
+// These are material samples, not a claim of matching Cycles illumination.
+export function materialSwatch(kind:'wallpaper'|'tile',variant:string,color:string,size:TileSize='600x600',grout='#dad4ca',gap=2):string|undefined {
+  if(typeof document==='undefined')return
+  let source:HTMLCanvasElement, repeat:[number,number]
+  if(kind==='wallpaper'){
+    if(variant==='custom'||!Object.hasOwn(WP_REPEAT,variant))return
+    const pattern=variant as WallpaperPattern
+    source=getWallpaperCanvases(pattern,color).mapC
+    repeat=WP_REPEAT[pattern]
+  }else{
+    if(!['porcelain','marble','terrazzo','subway','mosaic'].includes(variant))return
+    source=getTileCanvases(variant as TilePattern,size,color,grout,gap).mapC
+    repeat=parseTileSize(size)
+  }
+  const canvas=makeCanvas(288,184),ctx=canvas.getContext('2d')
+  if(!ctx)return
+  const w=288*repeat[0]/1200,h=288*repeat[1]/1200
+  if(w<=0||h<=0)return
+  for(let y=0;y<184;y+=h)for(let x=0;x<288;x+=w)ctx.drawImage(source,x,y,w,h)
+  return canvas.toDataURL('image/png')
+}
