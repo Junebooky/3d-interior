@@ -1,5 +1,5 @@
 import { capture360, reference } from './tour-reference.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Viewer, EquirectangularAdapter } from '@photo-sphere-viewer/core'
 import '@photo-sphere-viewer/core/index.css'
 import { readTour, saveTour } from './store.ts'
@@ -27,6 +27,8 @@ import { shot, revision, zones, zoneNames, type Zone } from './tour-data.ts'
 import living from './panoramas/living.jpg?inline'
 import kitchen from './panoramas/kitchen.jpg?inline'
 import base from './panoramas/base.json'
+import { NavigationMap } from './NavigationMap.tsx'
+import { sameMapGeometry } from './map-data.ts'
 import './tour.css'
 
 const original: Partial<Record<Zone, string>> = { living, kitchen }
@@ -173,6 +175,29 @@ function useImage(url?: string, photo?: Capture) {
   )
   return src
 }
+function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:{viewer:RefObject<Viewer|null>;point:Camera;plan:ReturnType<typeof floorPlan>;cameras:Camera[];onSelect:(id:Zone)=>void;disabled:boolean;stale:boolean}) {
+  const [yaw,setYaw]=useState(point.yaw*rad)
+  useEffect(()=>{
+    const v=viewer.current
+    if(!v)return
+    setYaw(point.yaw*rad)
+    let last=NaN
+    const draw=()=>{
+      if(disabled)return
+      const next=v.getPosition().yaw
+      if(!Number.isFinite(next)||Math.abs(next-last)<.005)return
+      last=next
+      setYaw(next)
+    }
+    draw()
+    v.addEventListener('render',draw)
+    return ()=>v.removeEventListener('render',draw)
+  },[viewer,point,disabled])
+  return <NavigationMap className="photo-navigation-map" house={plan} selected={point.id}
+    pose={{x:point.x,y:point.y,yaw,walk:true,fov:point.fov}} stations={cameras}
+    allowed={zones} disabled={disabled} onSelect={id=>{if(zones.includes(id as Zone))onSelect(id as Zone)}}
+    label={zoneNames[point.id]} note={stale?'촬영 당시 도면':'촬영 지점 이동'} />
+}
 export function PhotoTour({
   project,
   close,
@@ -185,8 +210,7 @@ export function PhotoTour({
   const dialog = useRef<HTMLDialogElement>(null),
     host = useRef<HTMLDivElement>(null),
     viewer = useRef<Viewer | null>(null)
-  const markers = useRef<Partial<Record<Zone, HTMLButtonElement | null>>>({}),
-    cone = useRef<SVGGElement>(null)
+  const markers = useRef<Partial<Record<Zone, HTMLButtonElement | null>>>({})
   const [id, room] = useState<Zone>('living'),
     [settings, edit] = useState(false),
     [map, showMap] = useState(true)
@@ -219,25 +243,18 @@ export function PhotoTour({
   const usingLocalArtifact = !draft && !approved && !!localArtifact
   const usingLiveCapture = !draft && !approved && !localArtifact && !original[id] && !!liveCap
   const stale = (activeCapture?.rev ?? base.revision) !== rev
-  const allCameras = useMemo(
-    () =>
-      zones.map((z) => {
-        const saved = approvedCapture(entries[z], z) ?? (rev !== base.revision ? artifactShots[z] : undefined)
-        if (saved) return saved.camera
-        if (!original[z] || rev !== base.revision) {
-          try {
-            return shot(project, z, height)
-          } catch {
-            return camera(z, project)
-          }
-        }
-        return camera(z, project)
-      }),
-    [entries, artifactShots, project, rev, height],
-  )
-  const point = activeCapture?.camera ?? allCameras.find((c) => c.id === id) ?? camera(id, project)
+  const currentPlan = useMemo(()=>floorPlan(build(project.config,project.doorWidths,project.mirrored,layout.builtIns)),[project.config,project.doorWidths,project.mirrored,layout.builtIns])
+  const destinations = useMemo(()=>zones.map(z=>{
+    const saved=approvedCapture(entries[z],z)??(rev!==base.revision?artifactShots[z]:undefined)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
+    if(saved)return {camera:saved.camera,plan:saved.plan}
+    if(original[z])return {camera:camera(z,project),plan:baseline}
+    try{return {camera:shot(project,z,height),plan:currentPlan}}catch{return undefined}
+  }).filter((v):v is {camera:Camera;plan:ReturnType<typeof floorPlan>}=>!!v),[entries,artifactShots,liveShots,project,rev,height,currentPlan])
+  const point = activeCapture?.camera ?? destinations.find(v=>v.camera.id===id)?.camera ?? camera(id,project)
   const primaryLink = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
-  const plan = activeCapture?.plan ?? (original[id] ? baseline : floorPlan(build(project.config, project.doorWidths, project.mirrored, layout.builtIns)))
+  const plan = activeCapture?.plan ?? (original[id] ? baseline : currentPlan)
+  // Never overlay a station computed for a different floor-plan revision.
+  const allCameras=useMemo(()=>destinations.filter(v=>sameMapGeometry(v.plan,plan)).map(v=>v.camera),[destinations,plan])
   const src = useImage(original[id], activeCapture)
   const adjKey = `${rev}:${primaryLink}:${height}`
   const adjCap =
@@ -433,10 +450,6 @@ export function PhotoTour({
     const v = viewer.current!
     const draw = () => {
       const p = v.getPosition()
-      cone.current?.setAttribute(
-        'transform',
-        'rotate(' + p.yaw / rad + ' ' + point.x + ' ' + point.y + ')',
-      )
       for (const linkId of point.links) {
         const el = markers.current[linkId]
         const target = allCameras.find((c) => c.id === linkId)
@@ -584,7 +597,7 @@ export function PhotoTour({
           !broken &&
           !draft &&
           !immersive &&
-          point.links.map((linkId) => (
+          point.links.filter(linkId=>allCameras.some(c=>c.id===linkId)).map((linkId) => (
             <button
               key={linkId}
               ref={(el) => {
@@ -657,54 +670,8 @@ export function PhotoTour({
               )}
             </div>
             {map && !settings && !draft && (
-              <div className="tourPlan tourGlass">
-                <svg
-                  viewBox={[-400, -400, plan.w + 800, plan.d + 800].join(' ')}
-                  aria-label="현재 위치와 시선 방향"
-                >
-                  {plan.rooms.map((r) => (
-                    <rect
-                      key={r.id}
-                      x={r.x - r.w / 2}
-                      y={r.y - r.d / 2}
-                      width={r.w}
-                      height={r.d}
-                      fill="#ffffff32"
-                    />
-                  ))}
-                  {plan.parts
-                    .filter((p) => p.role === 'wall' || p.role === 'frame')
-                    .map((p) => (
-                      <rect
-                        key={p.id}
-                        x={p.x - p.w / 2}
-                        y={p.y - p.d / 2}
-                        width={p.w}
-                        height={p.d}
-                        fill="#ffffffde"
-                      />
-                    ))}
-                  <g ref={cone}>
-                    <path
-                      d={`M${point.x},${point.y} l-1270,-1870 q1270,-690 2540,0Z`}
-                      fill="#93cdffb0"
-                    />
-                  </g>
-                  {allCameras.map((p) => (
-                    <circle
-                      key={p.id}
-                      cx={p.x}
-                      cy={p.y}
-                      r={p.id === id ? 325 : 240}
-                      fill={p.id === id ? '#207aff' : '#414b59'}
-                      stroke="white"
-                      strokeWidth="110"
-                      onClick={() => go(p.id)}
-                      style={{ cursor: 'pointer' }}
-                    />
-                  ))}
-                </svg>
-              </div>
+              <PhotoNavigationMap viewer={viewer} point={point} plan={plan} cameras={allCameras}
+                onSelect={go} disabled={loading||saving||blenderBusy||!loaded} stale={stale}/>
             )}
             {!draft && (
               <div className="tourNav vr-bar tourGlass">
