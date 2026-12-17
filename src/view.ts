@@ -86,6 +86,50 @@ export class View {
     setBayCoverOpen: (open) => this.setBayCoverOpen(open),
   })
   activeDoor = ''
+  private poseListeners = new Set<(p: {x:number;y:number;yaw:number;walk:boolean})=>void>()
+  private lastPose = ''
+  private roomMotion?: {from:Point;to:Point;fromScale:number;toScale:number;start:number}
+  private cutMotion?: {from:number;to:number;start:number}
+  private visibleCut = 0
+  subscribePose(fn:(p:{x:number;y:number;yaw:number;walk:boolean})=>void) {
+    this.poseListeners.add(fn)
+    if(this.state) fn(this.pose())
+    return ()=>{this.poseListeners.delete(fn)}
+  }
+  private pose() {
+    const walk=this.state.mode==='walk'
+    return {...(walk?this.eye:this.target),yaw:this.yaw,walk}
+  }
+  private emitPose() {
+    if(!this.poseListeners.size)return
+    const p=this.pose(),key=[p.walk,Math.round(p.x),Math.round(p.y),p.yaw.toFixed(3)].join(':')
+    if(key===this.lastPose)return
+    this.lastPose=key
+    for(const listener of this.poseListeners)listener(p)
+  }
+  focusRoom(id?:string) {
+    if(!this.state)return false
+    const from={...this.target},fromScale=this.scale
+    if(!this.reset(id))return false
+    if(this.state.mode!=='walk'&&!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.roomMotion={from,to:{...this.target},fromScale,toScale:this.scale,start:performance.now()}
+      this.target=from
+      this.scale=fromScale
+      this.request()
+    }
+    return true
+  }
+  private updateCut(now:number) {
+    if(!this.cutMotion)return false
+    const m=this.cutMotion,t=Math.min(1,(now-m.start)/260),ease=t*t*(3-2*t)
+    this.visibleCut=m.from+(m.to-m.from)*ease
+    this.renderer.clippingPlanes=[new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]
+    if(t>=1) {
+      this.cutMotion=undefined
+      if(!this.state.cut)this.renderer.clippingPlanes=[]
+    }
+    return t<1
+  }
   models = new Map<string, { group: T.Group; signature: string; ready?: Promise<unknown> }>()
   lastTick = 0
   observer: ResizeObserver
@@ -146,6 +190,7 @@ export class View {
     this.request()
   }
   reset(room?: string) {
+    this.roomMotion=undefined
     const { house: h } = this.state
     const r = h.rooms.find((r) => r.id === room)
     this.target = r ? { x: r.x, y: r.y } : { x: h.w / 2, y: h.d / 2 }
@@ -213,10 +258,18 @@ export class View {
       prev.dimensionGroup !== next.dimensionGroup
     )
       this.reset()
-    this.renderer.clippingPlanes =
-      mode === '3D' && next.cut > 0 && !next.lid
-        ? [new T.Plane(new T.Vector3(0, -1, 0), (next.cut + 2) / 1000)]
-        : []
+    const cutActive=mode==='3D'&&!next.lid
+    const desired=next.cut||h.config.height+100
+    if(cutActive&&prev?.mode==='3D'&&!prev.lid&&prev.house.config===h.config&&prev.cut!==next.cut&&!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const from=this.cutMotion?this.visibleCut:(prev.cut||h.config.height+100)
+      this.cutMotion={from,to:desired,start:performance.now()}
+      this.visibleCut=from
+    } else if(!cutActive||!this.cutMotion||prev?.cut!==next.cut) {
+      this.cutMotion=undefined
+      this.visibleCut=desired
+    }
+    this.renderer.clippingPlanes=cutActive&&(next.cut>0||this.cutMotion)
+      ?[new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]:[]
     if (
       !prev ||
       prev.mode !== mode ||
@@ -363,6 +416,7 @@ export class View {
     this.camera.updateMatrixWorld()
   }
   move(dx: number, dy: number, pan: boolean) {
+    this.roomMotion=undefined
     if (this.state.mode === 'walk') {
       this.yaw += dx * 0.005
       this.pitch = clamp(this.pitch - dy * 0.005, -1.35, 1.35)
@@ -378,6 +432,7 @@ export class View {
     this.request()
   }
   zoom(mult: number) {
+    this.roomMotion=undefined
     if (this.state.mode === 'walk') this.walk.zoom = clamp(this.walk.zoom * mult, 0.6, 3)
     else this.scale = clamp(this.scale * mult, 0.48, 7)
     this.request()
@@ -690,7 +745,7 @@ export class View {
     const eased = t * t * (3 - 2 * t)
     return s.start + (s.end - s.start) * eased
   }
-  doorCollisions(id: string) {
+  private doorCollisionItems(id: string) {
     if (!this.state) return []
     const s = this.state.house.doors.find((d) => d.id === id)
     if (!s) return []
@@ -699,7 +754,9 @@ export class View {
     const leaf = rect(p.x, p.y, s.r - 12, 38, angle)
     return this.state.layout.items
       .filter((f) => f.kind !== 'rug' && (sweep(f, s) || intersects(leaf, f)))
-      .map((f) => f.name)
+  }
+  doorCollisions(id:string) {
+    return this.doorCollisionItems(id).map(f=>f.name)
   }
   toggleDoor(id: string) {
     this.activeDoor = id
@@ -754,7 +811,14 @@ export class View {
     const now = performance.now()
     const dt = this.lastTick ? Math.min(64, now - this.lastTick) : 16
     this.lastTick = now
-    let animating = false
+    let animating = this.updateCut(now)
+    if(this.roomMotion) {
+      const m=this.roomMotion,t=Math.min(1,(now-m.start)/340),e=t*t*(3-2*t)
+      this.target={x:m.from.x+(m.to.x-m.from.x)*e,y:m.from.y+(m.to.y-m.from.y)*e}
+      this.scale=m.fromScale+(m.toScale-m.fromScale)*e
+      if(t>=1)this.roomMotion=undefined
+      else animating=true
+    }
     if (this.bayCoverState.current !== this.bayCoverState.target) {
       const step = dt / 420
       this.bayCoverState.current =
@@ -797,6 +861,7 @@ export class View {
     this.renderer.render(this.scene, this.camera)
     this.annotate()
     this.positionElevate()
+    this.emitPose()
     if (animating) this.request()
   }
   positionElevate() {
@@ -883,10 +948,17 @@ export class View {
       }
       tag({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, text, color, 'white')
     }
+    const collisionItems=new Set<string>()
     for (const door of house.doors) {
-      const hit = this.doorCollisions(door.id).length > 0
+      const hits=this.doorCollisionItems(door.id)
+      const hit=hits.length>0
       if (mode === '2D' || selected || selectedBuiltIn || hit || this.activeDoor === door.id)
         arc(door, hit ? red : '#866c48')
+      if(hit)for(const f of hits)collisionItems.add(f.id)
+    }
+    for(const f of layout.items.filter(f=>collisionItems.has(f.id))) {
+      const outline=corners(f)
+      path([...outline,outline[0]],red,red+'10',true)
     }
     if (mode === '2D' && this.state.dimensionGroup) {
       for (const d of house.dimensions.filter((d) => d.group === this.state.dimensionGroup))
@@ -1023,6 +1095,7 @@ export class View {
     return canvas.toDataURL('image/png')
   }
   destroy() {
+    this.poseListeners.clear()
     this.renderer.setAnimationLoop(null)
     this.speakerAudio?.pause()
     this.speakerAudio = null
