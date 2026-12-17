@@ -1,0 +1,18 @@
+{
+  "id": "sample-sofa",
+  "kind": "homeSofa",
+  "name": "샘플 소파",
+  "brand": "",
+  "url": "",
+  "material": "가죽",
+  "color": "#a79986",
+  "w": 2750,
+  "d": 1000,
+  "h": 900,
+  "version": 1,
+  "sources": {
+    "w": "미확인",
+    "d": "미확인",
+    "h": "미확인"
+  }
+}

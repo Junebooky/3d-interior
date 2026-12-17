@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noUnusedLocals": true
   },
-  "include": ["src", "model", "tests", "*.ts"]
+  "include": ["src", "tools", "model", "tests", "*.ts"]
 }

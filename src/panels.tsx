@@ -1,3 +1,5 @@
+import {AssetStudio} from './AssetStudio.tsx'
+import type {Asset} from './assets.ts'
 import { useState } from 'react'
 import {
   ArrowUpRight,
@@ -212,7 +214,7 @@ const categoryByKind: Record<Kind, FurnitureCategory> = {
   custom: '직접 만들기',
 }
 
-export function Library({ add }: { add: (k: Kind) => void }) {
+export function Library({ add,assets,save,place }: { add: (k: Kind) => void;assets:Asset[];save:(a:Asset[])=>void;place:(a:Asset)=>void }) {
   const [query, search] = useState('')
   const [category, setCategory] = useState<FurnitureCategory | ''>('')
   const needle = query.trim().toLocaleLowerCase('ko-KR')
@@ -221,6 +223,7 @@ export function Library({ add }: { add: (k: Kind) => void }) {
     (!category || categoryByKind[k] === category) &&
     searchable(name + ' ' + categoryByKind[k]).includes(searchable(needle)),
   )
+  const visible=(a:Asset)=>(!category||categoryByKind[a.kind]===category)&&searchable(a.name+a.brand+categoryByKind[a.kind]).includes(searchable(needle))
   const homeItems = matched.filter(([k]) => k.startsWith('home'))
   const baseItems = matched.filter(([k]) => !k.startsWith('home'))
   const renderGrid = (list: typeof matched, className: string, title: string) => (
@@ -279,9 +282,10 @@ export function Library({ add }: { add: (k: Kind) => void }) {
           {furnitureCategories.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
       </div>
+      <AssetStudio assets={assets} save={save} place={place} visible={visible}/>
       {homeItems.length > 0 && renderGrid(homeItems, 'home-catalog', '우리집 가구')}
       {baseItems.length > 0 && renderGrid(baseItems, 'catalog', '기본 가구')}
-      {matched.length === 0 && (
+      {matched.length === 0 && !assets.some(visible) && (
         <div className="catalogEmpty" role="status">
           <p>해당하는 가구가 없어요.</p>
           <button onClick={() => { search(''); setCategory('') }}>전체 가구 보기</button>
@@ -546,6 +550,7 @@ export function Detail({
         {issues.length ? <TriangleAlert /> : <Check />}
         <div>{issues.length ? issues.map((x) => <div key={x}>{x}</div>) : '모델상 간섭 없음'}</div>
       </div>
+      {f.product&&<p>제품 v{f.product.version} · 가로 {f.product.sources.w} / 깊이 {f.product.sources.d} / 높이 {f.product.sources.h}</p>}
       {isFridge(f.kind) && (
         <div className="dimensionList">
           <b>냉장고장과 제품 비교 · mm</b>

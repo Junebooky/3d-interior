@@ -1,3 +1,4 @@
+import {assetKey,axes,instantiate,type Asset} from './assets.ts'
 import { PhotoTour } from './PhotoTour.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -264,6 +265,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
     commit(revise({ style: { ...st, ...v } }))
   }
   function edit(v: Partial<Item>, id = selected) {
+    const original=items.find(i=>i.id===id)
+    if(original?.product && axes.some(k=>v[k]!==undefined&&v[k]!==original[k])){
+      const sources={...original.product.sources}
+      for(const k of axes)if(v[k]!==undefined&&v[k]!==original[k])sources[k]='미확인'
+      v={...v,product:{...original.product,sources}}
+    }
     commit(revise({ items: items.map((i) => (i.id === id ? { ...i, ...v } : i)) }))
   }
   function shiftZ(item: Item, delta: number) {
@@ -334,12 +341,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
     )
       choose()
   }
-  function add(k: Kind, p?: Point) {
+  function add(k: Kind, p?: Point,asset?:Asset) {
     if (items.length >= 300) {
       toast('한 시안에 최대 300개까지 추가할 수 있어요.')
       return
     }
-    let next = create(k)
+    let next = asset?instantiate(asset):create(k)
     const original = referenceHome.rooms.find((r) => inside(next, r))
     if (project.mirrored) next = reflectItem(next, referenceHome.w)
     if (p) next = snap({ ...next, ...p }, snapSize, house, stick)
@@ -793,6 +800,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
           onDrop={(e) => {
             e.preventDefault()
             const k = catalog.find((c) => c[0] === e.dataTransfer.getData('text/plain'))
+            const product=project.assets?.find(a=>assetKey(a)===e.dataTransfer.getData('text/plain'))
+            if(product&&view.current)add(product.kind,view.current.ground(e.clientX,e.clientY),product)
             if (k && view.current) add(k[0], view.current.ground(e.clientX, e.clientY))
           }}
         />
@@ -1068,7 +1077,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           </div>
           <div className="body">
-            {tool === 'lib' && <Library add={add} />}
+            {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={a=>add(a.kind,undefined,a)} />}
             {tool === 'detail' && f && (
               <Detail
                 f={f}

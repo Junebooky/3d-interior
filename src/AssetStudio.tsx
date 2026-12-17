@@ -1,0 +1,268 @@
+import { useState, useEffect, useRef } from 'react'
+import * as T from 'three'
+import { catalog, type Kind } from './project.ts'
+import {
+  draft,
+  validateAsset,
+  readListing,
+  instantiate,
+  axes,
+  sources,
+  assetKey,
+  type Asset,
+} from './assets.ts'
+import { dispose, furniture } from './geometry.ts'
+import './asset.css'
+
+function Preview({ value }: { value: Asset }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const renderer = useRef<T.WebGLRenderer | null>(null)
+  useEffect(() => {
+    const r = new T.WebGLRenderer({ canvas: ref.current!, antialias: true })
+    renderer.current = r
+    r.setSize(480, 260, false)
+    return () => {
+      r.dispose()
+      r.forceContextLoss()
+      renderer.current = null
+    }
+  }, [])
+  useEffect(() => {
+    const r = renderer.current!
+    const scene = new T.Scene()
+    scene.background = new T.Color(0xf2f3f5)
+    const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.001, 200)
+    const obj = furniture({
+      ...instantiate(draft(value.kind)),
+      color: value.color,
+      w: Math.min(20000, value.w || 1),
+      h: Math.min(20000, value.h || 1),
+      d: Math.min(20000, value.d || 1),
+    })
+    const bounds = new T.Box3().setFromObject(obj)
+    obj.position.sub(bounds.getCenter(new T.Vector3()))
+    const span = bounds.getSize(new T.Vector3()).length() * 0.55
+    camera.left = (-span * 480) / 260
+    camera.right = -camera.left
+    camera.top = span
+    camera.bottom = -span
+    camera.position.set(35, 25, 55)
+    camera.lookAt(0, 0, 0)
+    camera.updateProjectionMatrix()
+    const light = new T.DirectionalLight(0xffffff, 2)
+    light.position.set(3, 6, 4)
+    scene.add(obj, light, new T.HemisphereLight(0xffffff, 0xd3d6dd, 1.7))
+    r.render(scene, camera)
+    return () => dispose(obj)
+  }, [value.kind, value.w, value.h, value.d, value.color])
+  return <canvas ref={ref} aria-label="제품 3D 미리보기" />
+}
+export function AssetStudio({
+  assets,
+  visible,
+  save,
+  place,
+}: {
+  assets: Asset[]
+  visible: (a: Asset) => boolean
+  save: (a: Asset[]) => void
+  place: (a: Asset) => void
+}) {
+  const [a, set] = useState<Asset | null>(null)
+  const [error, report] = useState('')
+  const [text, write] = useState('')
+  const patch = (p: Partial<Asset>) => set((old) => old && { ...old, ...p })
+  const start = (v: Asset) => {
+    set(v)
+    write('')
+    report('')
+  }
+  const photo = async (file: File) => {
+    try {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12000000)
+        throw Error()
+      const img = await createImageBitmap(file)
+      const scale = Math.min(1, 960 / Math.max(img.width, img.height))
+      const c = document.createElement('canvas')
+      c.width = img.width * scale
+      c.height = img.height * scale
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+      img.close()
+      patch({ image: c.toDataURL('image/jpeg', 0.86) })
+      report('')
+    } catch {
+      report('12 MB 이하의 JPG, PNG, WebP 사진을 선택해 주세요.')
+    }
+  }
+  function register() {
+    try {
+      const v = validateAsset(a!)
+      if (assets.some((b) => assetKey(b) === assetKey(v))) throw Error('이미 등록된 제품 버전이에요.')
+      if (assets.length >= 100) throw Error('최대 100개까지 등록할 수 있어요.')
+      save([v, ...assets])
+      set(null)
+    } catch (e) {
+      report((e as Error).message)
+    }
+  }
+  const list = assets.filter(visible)
+  return (
+    <section className="assetStudio">
+      {!a ? (
+        <button className="assetAction" onClick={() => start(draft('sofa'))}>
+          ＋ 제품 등록
+        </button>
+      ) : (
+        <div
+          className="assetForm"
+          onPaste={(e) => {
+            const f = e.clipboardData.files[0]
+            if (f) {
+              e.preventDefault()
+              void photo(f)
+            }
+          }}
+        >
+          <div className="line">
+            <b>제품 등록 · v{a.version}</b>
+            <button onClick={() => set(null)}>닫기</button>
+          </div>
+          <textarea
+            placeholder="제품명, 가로 × 깊이 × 높이, 링크 또는 제품 JSON"
+            value={text}
+            onChange={(e) => write(e.target.value)}
+          />
+          <button
+            disabled={!text.trim()}
+            onClick={() => {
+              try {
+                start(text.trim().startsWith('{') ? validateAsset(JSON.parse(text)) : readListing(text, a))
+              } catch {
+                report('제품 JSON 형식과 규격을 확인해 주세요.')
+              }
+            }}
+          >
+            붙여넣은 정보 적용
+          </button>
+          <p>링크와 사진은 참고용으로 저장돼요. 치수가 없으면 기본값을 확인해 주세요.</p>
+          <input
+            type="file"
+            aria-label="참고 사진"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              if (f) void photo(f)
+            }}
+          />
+          {a.image && <img className="photo" src={a.image} alt="참고 사진" />}
+          <label>
+            모델
+            <select
+              value={a.kind}
+              onChange={(e) => {
+                const next = draft(e.target.value as Kind)
+                set({
+                  ...next,
+                  name: a.name === draft(a.kind).name ? next.name : a.name,
+                  brand: a.brand,
+                  url: a.url,
+                  image: a.image,
+                })
+              }}
+            >
+              {catalog.map(([k, n]) => (
+                <option key={k} value={k}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Preview value={a} />
+          {(['name', 'brand', 'url', 'material', 'color'] as const).map((k, i) => (
+            <label key={k}>
+              {['제품명', '브랜드', '링크', '소재', '대표색'][i]}
+              <input
+                type={k === 'color' ? 'color' : 'text'}
+                value={a[k]}
+                onChange={(e) => patch({ [k]: e.target.value })}
+              />
+            </label>
+          ))}
+          <p>치수와 출처 · mm</p>
+          {axes.map((k, i) => (
+            <div key={k} className="assetAxis">
+              <label>
+                {['가로', '깊이', '높이'][i]}
+                <input
+                  type="number"
+                  min="1"
+                  max="20000"
+                  value={a[k] || ''}
+                  onChange={(e) =>
+                    patch({
+                      [k]: Math.min(20000, Math.max(0, +e.target.value)),
+                      sources: { ...a.sources, [k]: '미확인' },
+                    })
+                  }
+                />
+              </label>
+              <select
+                aria-label={k + ' 출처'}
+                value={a.sources[k]}
+                onChange={(e) => patch({ sources: { ...a.sources, [k]: e.target.value } })}
+              >
+                {sources.map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+          ))}
+          {error && <p role="alert">{error}</p>}
+          <button className="assetAction" onClick={register}>
+            내 제품에 저장
+          </button>
+        </div>
+      )}
+      {!!list.length && (
+        <h3 className="catalogTitle">
+          내 제품 <small>{list.length}개</small>
+        </h3>
+      )}
+      {list.map((v) => (
+        <div key={assetKey(v)} className="assetRow">
+          <button
+            draggable
+            onDragStart={(e) => e.dataTransfer.setData('text/plain', assetKey(v))}
+            onClick={() => place(v)}
+          >
+            {v.image ? <img src={v.image} alt="" /> : <i style={{ background: v.color }} />}
+            <span>
+              {v.name} · v{v.version}
+              <small>
+                {v.w} × {v.d} × {v.h}
+              </small>
+            </span>
+          </button>
+          <button
+            onClick={() =>
+              start({
+                ...v,
+                version: 1 + Math.max(...assets.filter((b) => b.id === v.id).map((b) => b.version)),
+              })
+            }
+          >
+            새 버전
+          </button>
+          <button
+            aria-label={v.name + ' 등록 해제'}
+            onClick={() => {
+              if (confirm('목록에서만 지울까요? 배치된 가구는 유지돼요.')) save(assets.filter((b) => b !== v))
+            }}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+    </section>
+  )
+}

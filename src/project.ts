@@ -1,3 +1,4 @@
+import {validateAsset,validSources,assetKey,type Asset,type Sources} from './assets.ts'
 import {
   defaults,
   build,
@@ -64,6 +65,7 @@ export const hasInteractiveModel = (kind: Kind) =>
   hasLiftTop(kind)
 export const itemZ = (f: { z?: number }) => f.z ?? 0
 export type Item = Rect & {
+  product?: {id:string;version:number;sources:Sources}
   id: string
   kind: Kind
   name: string
@@ -220,6 +222,7 @@ export type Layout = {
   builtIns?: Record<string, BuiltInEdit>
 }
 export type Project = {
+  assets?:Asset[]
   version: 1
   planRevision?: string
   mirrored: boolean
@@ -322,6 +325,11 @@ export function parse(input: string): Project {
       !!p.layouts[p.active] &&
       p.layouts.length <= 50,
   )
+  if(p.assets!==undefined){
+    check(Array.isArray(p.assets)&&p.assets.length<=100)
+    p.assets=p.assets.map(validateAsset)
+    check(new Set(p.assets.map(assetKey)).size===p.assets.length)
+  }
   p.config = migrateConfig(p.config, p.planRevision)
   p.planRevision = p.planRevision || '56A-3'
   build(p.config, p.doorWidths)
@@ -393,6 +401,7 @@ export function parse(input: string): Project {
           [f.y, f.a].every((v) => num(v, -30000, 30000)) &&
           [f.side, f.back, f.front, f.top, f.open].every((v) => num(v, 0, 10000)),
       )
+      if(f.product!==undefined) check(!!f.product&&typeof f.product.id==='string'&&/^[\w-]{1,80}$/.test(f.product.id)&&Number.isSafeInteger(f.product.version)&&f.product.version>0&&validSources(f.product.sources))
       check(!f.image || /^data:image\/(jpeg|png|webp);base64,/.test(f.image))
       check(!f.model || /^data:application\/octet-stream;base64,/.test(f.model))
     }
