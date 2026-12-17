@@ -44,7 +44,7 @@ test('manifest rejects missing, wrong, icon-only and tampered outputs',()=>{
     // Synthetic headers exercise cache integrity only, not a real image or GLB render.
     const image=Buffer.alloc(32);image.write('RIFF',0);image.write('WEBP',8)
     const model=Buffer.alloc(24);model.write('glTF',0);model.writeUInt32LE(2,4);model.writeUInt32LE(model.length,8)
-    const entry:StudioEntry={id:'basin.oak',fingerprint:digest('test'),resolution:512,imageSha:digest(image),modelSha:digest(model),boundsMm:[600,450,900],meshes:5}
+    const entry:StudioEntry={id:'basin.oak',fingerprint:digest('test'),inputSha:digest('geometry'),resolution:512,imageSha:digest(image),modelSha:digest(model),boundsMm:[600,450,900],meshes:5}
     assert.ok(validStudioEntry(entry,entry.id))
     assert.equal(validStudioEntry(entry,'basin.standard'),false)
     assert.equal(validStudioEntry({...entry,id:'shower.standard'},'shower.standard'),false)
