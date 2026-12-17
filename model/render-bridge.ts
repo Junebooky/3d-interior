@@ -2,7 +2,7 @@ import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -57,6 +57,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 }
 
 async function pngToJpegBase64(pngPath: string, jpgPath: string, q = 93): Promise<string> {
+  if (existsSync(jpgPath) && existsSync(pngPath) && statSync(jpgPath).mtimeMs >= statSync(pngPath).mtimeMs) {
+    return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
+  }
   if (process.platform === 'darwin' && existsSync('/usr/bin/sips')) {
     await execFileAsync('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', String(q), pngPath, '--out', jpgPath])
     return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')

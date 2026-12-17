@@ -242,7 +242,7 @@ export function PhotoTour({
   const liveCap = liveShots[liveKey]
   const entry = entries[id]
   const approved = approvedCapture(entry, id)
-  const localArtifact = !original[id] ? artifactShots[id] : undefined
+  const localArtifact = (rev !== base.revision || !original[id]) ? artifactShots[id] : undefined
   // Revision changes mark a photograph stale; they must never replace an approved image.
   const activeCapture = draft ?? approved ?? localArtifact ?? (original[id] ? undefined : liveCap)
   const usingLocalArtifact = !draft && !approved && !!localArtifact
@@ -251,7 +251,7 @@ export function PhotoTour({
   const currentPlan = useMemo(()=>floorPlan(build(project.config,project.doorWidths,project.mirrored,layout.builtIns)),[project.config,project.doorWidths,project.mirrored,layout.builtIns])
   const planned=useMemo(()=>tourStations(project,height),[project,height])
   const destinations = useMemo(()=>stationIds.map(z=>{
-    const saved=approvedCapture(entries[z],z)??(original[z]?undefined:artifactShots[z]??liveShots[`${rev}:${z}:${height}`])
+    const saved=approvedCapture(entries[z],z)??((rev!==base.revision||!original[z])?artifactShots[z]:undefined)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
     if(saved)return {camera:saved.camera,plan:saved.plan}
     if(original[z])return {camera:camera(z,project),plan:baseline}
     const cam=planned.find(c=>c.id===z)
@@ -274,7 +274,8 @@ export function PhotoTour({
   const adjKey = `${rev}:${primaryLink}:${height}`
   const adjCap =
     approvedCapture(entries[primaryLink], primaryLink) ??
-    (original[primaryLink] ? undefined : artifactShots[primaryLink] ?? liveShots[adjKey])
+    ((rev !== base.revision || !original[primaryLink]) ? artifactShots[primaryLink] : undefined) ??
+    (original[primaryLink] ? undefined : liveShots[adjKey])
   const adjacent = useImage(original[primaryLink], adjCap)
   const needAutoLive =
     loaded &&
@@ -423,7 +424,7 @@ export function PhotoTour({
       active = false
     }
   }, [needAutoLive, liveKey, project, id, height])
-  const readyToDisplay = loaded && (!!approved || !!draft || !!original[id] || artifactsChecked)
+  const readyToDisplay = loaded && (!!approved || !!draft || (rev === base.revision && !!original[id]) || artifactsChecked)
   useEffect(() => {
     if (!readyToDisplay || !src) return
     const v = viewer.current!
@@ -714,6 +715,7 @@ export function PhotoTour({
                   {zones.map((z) => {
                     const thumb =
                       approvedCapture(entries[z], z)?.thumbnail ??
+                      (rev !== base.revision ? artifactShots[z]?.thumbnail : undefined) ??
                       original[z] ?? artifactShots[z]?.thumbnail ??
                       liveShots[`${rev}:${z}:${height}`]?.thumbnail
                     return (

@@ -8,6 +8,7 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   test.setTimeout(210000)
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
+  await page.route('**/api/render-tour/artifacts', (route) => route.fulfill({ json: { ok: false, results: [] } }))
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
   const dialog = page.locator('.photoTour')
@@ -17,7 +18,7 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   await button('실사 VR').click()
   await ready()
   await expect(dialog.locator('.tourHeading')).toContainText('Blender')
-  await expect(dialog.locator('.tourPlan')).toBeVisible()
+  await expect(dialog.locator('.photo-navigation-map')).toBeVisible()
   await button('주방').click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('주방')
   // A second request while the first panorama is still transitioning must not be dropped.
@@ -69,11 +70,30 @@ test('photo mode isolates the editor and supports review, replace, restore and a
 test('approved panorama survives a stale revision and a Blender reference render', async ({ page }) => {
   test.setTimeout(120000)
   const image = readFileSync(resolve('src/panoramas/living.jpg')).toString('base64')
+  const baseDoc = JSON.parse(readFileSync(resolve('src/panoramas/base.json'), 'utf8')) as {
+    revision: string
+    cameras: { id: string; x: number; y: number; height: number; yaw: number; pitch: number; fov: number; links: string[] }[]
+  }
+  const livingCam = baseDoc.cameras.find((c) => c.id === 'living')!
+  const plan = { w: 12500, d: 9000, rooms: [], parts: [] }
   let renders = 0
+  await page.route('**/api/render-tour/artifacts', (route) => route.fulfill({ json: { ok: false, results: [] } }))
   await page.route('**/api/render-tour/status', (route) => route.fulfill({ json: { available: true, busy: false } }))
   await page.route('**/api/render-tour', (route) => {
     renders++
-    return route.fulfill({ json: { ok: true, results: [{ id: 'living', width: 4096, dataUrl: 'data:image/jpeg;base64,' + image }] } })
+    return route.fulfill({
+      json: {
+        ok: true,
+        results: [
+          {
+            id: 'living',
+            width: 4096,
+            dataUrl: 'data:image/jpeg;base64,' + image,
+            capture: { revision: baseDoc.revision, camera: livingCam, plan },
+          },
+        ],
+      },
+    })
   })
   await page.goto('/')
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
@@ -148,15 +168,46 @@ test('custom layout loads pre-rendered Blender Cycles artifacts across rooms whi
   test.setTimeout(120000)
   const livingB64 = readFileSync(resolve('src/panoramas/living.jpg')).toString('base64')
   const kitchenB64 = readFileSync(resolve('src/panoramas/kitchen.jpg')).toString('base64')
+  const baseDoc = JSON.parse(readFileSync(resolve('src/panoramas/base.json'), 'utf8')) as {
+    revision: string
+    cameras: { id: string; x: number; y: number; height: number; yaw: number; pitch: number; fov: number; links: string[] }[]
+  }
+  const plan = { w: 12500, d: 9000, rooms: [], parts: [] }
+  const camFor = (id: string) =>
+    baseDoc.cameras.find((c) => c.id === id) ?? {
+      id,
+      x: 1650,
+      y: 5735,
+      height: 1600,
+      yaw: -90,
+      pitch: -9,
+      fov: 74,
+      links: ['living'],
+    }
   await page.route('**/api/render-tour/artifacts', (route) =>
     route.fulfill({
       json: {
         ok: true,
-        revision: '',
+        revision: 'custom-test-rev',
         results: [
-          { id: 'living', width: 4096, dataUrl: 'data:image/jpeg;base64,' + kitchenB64 },
-          { id: 'master', width: 4096, dataUrl: 'data:image/jpeg;base64,' + livingB64 },
-          { id: 'bath', width: 4096, dataUrl: 'data:image/jpeg;base64,' + kitchenB64 },
+          {
+            id: 'living',
+            width: 4096,
+            dataUrl: 'data:image/jpeg;base64,' + kitchenB64,
+            capture: { revision: 'custom-test-rev', camera: camFor('living'), plan },
+          },
+          {
+            id: 'master',
+            width: 4096,
+            dataUrl: 'data:image/jpeg;base64,' + livingB64,
+            capture: { revision: 'custom-test-rev', camera: camFor('master'), plan },
+          },
+          {
+            id: 'bath',
+            width: 4096,
+            dataUrl: 'data:image/jpeg;base64,' + kitchenB64,
+            capture: { revision: 'custom-test-rev', camera: camFor('bath'), plan },
+          },
         ],
       },
     }),
