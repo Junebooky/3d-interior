@@ -110,6 +110,6 @@ export function FinishOption({label,active,onClick,...preview}: PreviewProps & {
       {active&&<span className="finish-option-check" aria-hidden="true">✓</span>}
     </span>
     <span className="finish-option-label">{label}</span>
-    {show&&<span className="finish-option-source" aria-hidden="true">{render?'기준 모델':'재질 샘플'}</span>}
+    {show&&render&&<span className="finish-option-source" aria-hidden="true">기준 모델</span>}
   </button>
 }

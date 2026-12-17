@@ -907,6 +907,8 @@ test('material cards reuse color maps and preserve accessible names',async({page
   await button(p,'마감').click()
   const marble=p.getByRole('button',{name:'비앙코 마블',exact:true}).first()
   await expect(marble).toHaveAttribute('data-preview','material')
+  await expect(p.locator('.finish-option').filter({hasText:'재질 샘플'})).toHaveCount(0)
+  await expect(marble).toHaveText('비앙코 마블')
   await expect(marble.locator('img.finish-preview')).toHaveAttribute('src',/^data:image\/png;base64,/)
   const basin=p.getByRole('group',{name:'세면대',exact:true})
   await expect(basin.getByRole('button',{name:'기본 세면대',exact:true})).toBeVisible()
