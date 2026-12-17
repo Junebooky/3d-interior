@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plugin } from 'vite'
-import { parse } from '../src/project.ts'
+import { catalog, parse } from '../src/project.ts'
 import { revision, zones as allZones, type Zone } from '../src/tour-data.ts'
 
 const execFileAsync = promisify(execFile)
@@ -85,12 +85,51 @@ function runBlender(blenderPath: string, envVars: Record<string, string>) {
 const WINDOW_ROOMS = new Set<Zone>(['living', 'kitchen', 'master', 'west', 'east'])
 
 export function tourRenderBridge(): Plugin {
+  let analyzing = false
   let busy = false
   let progress = { done: 0, total: 0, currentZone: '' }
 
   const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
     middlewares.use(async (req, res, next) => {
       const url = (req.url ?? '').split('?')[0]
+      if (url === '/api/analyze' && req.method === 'POST') {
+        if (
+          !req.headers['content-type']?.startsWith('application/json') ||
+          !['http://' + req.headers.host, 'https://' + req.headers.host].includes(req.headers.origin ?? '')
+        )
+          return sendJson(res, 403, { error: '로컬 편집기에서만 이용할 수 있어요.' })
+        if (analyzing) return sendJson(res, 409, { error: '다른 분석이 끝난 뒤 다시 시도하세요.' })
+        analyzing = true
+        let error = 'Python, Pillow, Tesseract 설치와 이미지 형식을 확인하세요.'
+        try {
+          const { mode, url: link, image } = await readJsonBody(req)
+          if (mode === 'link') {
+            error = '공개 HTTPS 제품 정보를 읽지 못했어요. 상세 정보나 사진을 붙여넣으세요.'
+            if (typeof link !== 'string' || link.length > 4096) throw Error()
+          } else if (mode === 'vision') {
+            error = '로컬 Ollama와 STUDIO_VISION_MODEL 설정을 확인하세요.'
+            if (!process.env.STUDIO_VISION_MODEL) throw Error()
+          } else if (mode !== 'plan' && mode !== 'ocr') throw Error()
+          const output = await new Promise<string>((resolve, reject) => {
+            const child = execFile(
+              process.env.STUDIO_PYTHON || 'python3',
+              ['tools/analyze.py'],
+              { timeout: mode === 'vision' ? 90000 : 45000 },
+              (e, out) => (e ? reject(e) : resolve(out)),
+            )
+            child.stdin?.on('error', reject)
+            child.stdin?.end(JSON.stringify({ mode, url: link, image, kinds: catalog.map(([k]) => k) }))
+          })
+          const result = JSON.parse(output)
+          if (!result || typeof result !== 'object' || Array.isArray(result)) throw Error()
+          sendJson(res, 200, result)
+        } catch {
+          sendJson(res, 400, { error })
+        } finally {
+          analyzing = false
+        }
+        return
+      }
       if (url === '/api/plan-preview' && req.method === 'POST') {
         if (
           !req.headers['content-type']?.startsWith('application/json') ||

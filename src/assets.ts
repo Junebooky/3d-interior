@@ -71,7 +71,10 @@ export function instantiate(input: Asset) {
 // Only accept a complete, ordered triplet. Never promote copied text to verified sizes.
 export function readListing(text: string, base: Asset) {
   const url = text.match(/https?:\/\/\S+/i)?.[0]
-  const body = text.replace(url || '', '').trim()
+  const body = text
+    .replace(url || '', '')
+    .replace(/(\d),(?=\d{3}\b)/g, '$1')
+    .trim()
   const match = body.match(
     /(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m)?(?![a-z\d.])/i,
   )
@@ -83,13 +86,12 @@ export function readListing(text: string, base: Asset) {
   const template = [...catalog].sort((a, b) => b[1].length - a[1].length).find(([, n]) => title.includes(n))
   const kind =
     template?.[0] ?? (/소파|쇼파/.test(title) ? 'sofa' : /냉장고/.test(title) ? 'fridge' : base.kind)
-  const next = kind === base.kind ? base : { ...draft(kind), image: base.image, brand: base.brand }
-  return {
-    ...next,
-    name: title || next.name,
-    url: url || base.url,
-    ...(match
-      ? { w: +match[1] * factor, d: +match[2] * factor, h: +match[3] * factor, sources: unknownSizes() }
-      : {}),
-  }
+  const next = { ...base, kind, name: title || base.name, url: url || base.url, sources: { ...base.sources } }
+  if (match)
+    for (const [i, k] of axes.entries()) {
+      if (base.sources[k] === '실측' || base.sources[k] === '공식 규격') continue
+      next[k] = Number(match[i + 1]) * factor
+      next.sources[k] = '미확인'
+    }
+  return validateAsset(next)
 }

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { planModel, cameras, checkDrawing } from '../src/plan.ts'
 import { exportGLB } from './glb.ts'
 const p = checkDrawing(JSON.parse(readFileSync(process.argv[2], 'utf8')))
-const model = planModel(p)
+const model = planModel(p, process.argv.includes('--vr'))
 if (!model.children.length) throw Error('도면에 부재가 없어요.')
 const dir =
   process.env.PLAN_TEMP ||
@@ -23,7 +23,12 @@ if (process.argv.includes('--vr')) {
   if (!shots.length) throw Error('촬영할 바닥 구역을 먼저 추가해 주세요.')
   writeFileSync(
     dir + '/capture.json',
-    JSON.stringify({ shots, height: p.height, floors: p.blocks.filter((b) => b.type === '바닥') }),
+    JSON.stringify({
+      shots,
+      finishes: p.blocks.map((b) => b.product?.material ?? ''),
+      height: p.height,
+      floors: p.blocks.filter((b) => b.type === '바닥'),
+    }),
   )
   execFileSync(
     process.env.BLENDER_PATH || 'blender',

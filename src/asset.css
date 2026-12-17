@@ -76,3 +76,26 @@
 .assetForm [role='alert'] {
   color: #a34425;
 }
+.assetForm fieldset {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.assetForm fieldset:disabled {
+  opacity: 0.55;
+}
+.reviewProduct {
+  padding: 12px;
+  background: #fff;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.reviewProduct pre {
+  white-space: pre-wrap;
+  max-height: 160px;
+  overflow: auto;
+}

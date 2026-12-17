@@ -1,3 +1,4 @@
+import { analyze, suggest } from './analysis.ts'
 import { useState, useEffect, useRef } from 'react'
 import * as T from 'three'
 import { catalog, type Kind } from './project.ts'
@@ -71,8 +72,46 @@ export function AssetStudio({
   const [a, set] = useState<Asset | null>(null)
   const [error, report] = useState('')
   const [text, write] = useState('')
+  const [copied, copy] = useState(false)
+  async function copyPrompt() {
+    const prompt =
+      '첨부한 가구 자료를 분석해 JSON 객체 하나만 출력해 줘. name(제품명), brand, material, color(#RRGGBB), kind(가장 유사한 모델 키), w(폭), d(깊이), h(높이). 치수는 인쇄된 값만 mm 숫자로 변환하고 모르면 null. 모델 키 목록 ' +
+      JSON.stringify(catalog.map(([k, n]) => [k, n]))
+    try {
+      await navigator.clipboard.writeText(prompt)
+      copy(true)
+    } catch {
+      window.prompt('아래 내용을 복사하세요.', prompt)
+    }
+  }
+  const [loading, wait] = useState(false)
+  const [candidate, review] = useState<{ next: Asset; notes: string[]; raw: string }>()
+  const job = useRef(0)
+  async function extract(mode: 'link' | 'vision' | 'ocr') {
+    if (!a) return
+    const ticket = ++job.current
+    const url = mode === 'link' ? text.match(/https:\/\/[^\s]+/i)?.[0] || a.url : a.url
+    wait(true)
+    report('')
+    review(undefined)
+    try {
+      const result = await analyze(mode, mode === 'link' ? url : a.image!)
+      if (ticket !== job.current) return
+      const proposal = suggest({ ...a, url }, result)
+      const raw = typeof result.text === 'string' ? result.text : ''
+      if (mode === 'ocr' && !raw.trim()) throw Error('문자를 찾지 못했어요. 규격 부분을 크게 캡처해 주세요.')
+      review({ ...proposal, raw })
+    } catch (e) {
+      if (ticket === job.current) report((e as Error).message)
+    } finally {
+      if (ticket === job.current) wait(false)
+    }
+  }
   const patch = (p: Partial<Asset>) => set((old) => old && { ...old, ...p })
   const start = (v: Asset) => {
+    job.current++
+    wait(false)
+    review(undefined)
     set(v)
     write('')
     report('')
@@ -127,98 +166,184 @@ export function AssetStudio({
             <b>제품 등록 · v{a.version}</b>
             <button onClick={() => set(null)}>닫기</button>
           </div>
-          <textarea
-            placeholder="제품명, 가로 × 깊이 × 높이, 링크 또는 제품 JSON"
-            value={text}
-            onChange={(e) => write(e.target.value)}
-          />
-          <button
-            disabled={!text.trim()}
-            onClick={() => {
-              try {
-                start(text.trim().startsWith('{') ? validateAsset(JSON.parse(text)) : readListing(text, a))
-              } catch {
-                report('제품 JSON 형식과 규격을 확인해 주세요.')
-              }
-            }}
-          >
-            붙여넣은 정보 적용
-          </button>
-          <p>링크와 사진은 참고용으로 저장돼요. 치수가 없으면 기본값을 확인해 주세요.</p>
-          <input
-            type="file"
-            aria-label="참고 사진"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) void photo(f)
-            }}
-          />
-          {a.image && <img className="photo" src={a.image} alt="참고 사진" />}
-          <label>
-            모델
-            <select
-              value={a.kind}
-              onChange={(e) => {
-                const next = draft(e.target.value as Kind)
-                set({
-                  ...next,
-                  name: a.name === draft(a.kind).name ? next.name : a.name,
-                  brand: a.brand,
-                  url: a.url,
-                  image: a.image,
-                })
+          <fieldset disabled={loading || !!candidate}>
+            <textarea
+              placeholder="제품명, 가로 × 깊이 × 높이, 링크 또는 제품 JSON"
+              value={text}
+              onChange={(e) => write(e.target.value)}
+            />
+            <button
+              disabled={!text.trim()}
+              onClick={() => {
+                try {
+                  if (text.trim().startsWith('{')) {
+                    const parsed = JSON.parse(text)
+                    if ('id' in parsed) start(validateAsset(parsed))
+                    else review({ ...suggest(a, parsed), raw: text })
+                  } else start(readListing(text, a))
+                } catch {
+                  report('제품 JSON 형식과 규격을 확인해 주세요.')
+                }
               }}
             >
-              {catalog.map(([k, n]) => (
-                <option key={k} value={k}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Preview value={a} />
-          {(['name', 'brand', 'url', 'material', 'color'] as const).map((k, i) => (
-            <label key={k}>
-              {['제품명', '브랜드', '링크', '소재', '대표색'][i]}
-              <input
-                type={k === 'color' ? 'color' : 'text'}
-                value={a[k]}
-                onChange={(e) => patch({ [k]: e.target.value })}
-              />
-            </label>
-          ))}
-          <p>치수와 출처 · mm</p>
-          {axes.map((k, i) => (
-            <div key={k} className="assetAxis">
-              <label>
-                {['가로', '깊이', '높이'][i]}
-                <input
-                  type="number"
-                  min="1"
-                  max="20000"
-                  value={a[k] || ''}
-                  onChange={(e) =>
+              붙여넣은 정보 적용
+            </button>
+            <button disabled={!/https:\/\//i.test(text || a.url)} onClick={() => extract('link')}>
+              제품 링크 분석
+            </button>
+            <details>
+              <summary>ChatGPT에서 분석하기</summary>
+              <p>
+                아래 요청문과 사진을 ChatGPT에 보내고 받은 JSON을 위에 붙여넣으세요. 사진은 자동 전송되지
+                않아요.
+              </p>
+              <button onClick={copyPrompt}>{copied ? '요청문 복사됨' : '분석 요청문 복사'}</button>
+            </details>
+            <p>사진의 규격은 문자 인식으로, 형태는 로컬 AI로 분석할 수 있어요.</p>
+            <input
+              type="file"
+              aria-label="참고 사진"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) void photo(f)
+              }}
+            />
+            {a.image && (
+              <>
+                <img
+                  className="photo"
+                  style={{ cursor: 'crosshair' }}
+                  src={a.image}
+                  alt="참고 사진"
+                  onClick={(e) => {
+                    if (loading || candidate) return
+                    const img = e.currentTarget,
+                      r = img.getBoundingClientRect()
+                    const c = document.createElement('canvas')
+                    c.width = c.height = 1
+                    const ctx = c.getContext('2d')!
+                    ctx.drawImage(
+                      img,
+                      Math.floor(((e.clientX - r.left) * img.naturalWidth) / r.width),
+                      Math.floor(((e.clientY - r.top) * img.naturalHeight) / r.height),
+                      1,
+                      1,
+                      0,
+                      0,
+                      1,
+                      1,
+                    )
                     patch({
-                      [k]: Math.min(20000, Math.max(0, +e.target.value)),
-                      sources: { ...a.sources, [k]: '미확인' },
+                      color:
+                        '#' +
+                        Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (v) =>
+                          v.toString(16).padStart(2, '0'),
+                        ).join(''),
                     })
-                  }
+                  }}
                 />
-              </label>
+                <small>사진에서 원하는 부분을 누르면 대표색으로 적용돼요.</small>
+              </>
+            )}
+            {a.image && (
+              <>
+                <button onClick={() => extract('ocr')}>사진 규격 읽기</button>
+                <button onClick={() => extract('vision')}>로컬 AI 모델 추천</button>
+              </>
+            )}
+          </fieldset>
+          {loading && <p role="status">제품 분석 중…</p>}
+          {candidate && (
+            <div className="reviewProduct">
+              <b>{candidate.next.name}</b>
+              <p>
+                {candidate.next.brand} · {catalog.find(([k]) => k === candidate.next.kind)?.[1]} ·{' '}
+                {candidate.next.material} {candidate.next.color}
+              </p>
+              {axes.map((k, i) => (
+                <p key={k}>
+                  {['가로', '깊이', '높이'][i]} {a[k]} → {candidate.next[k]} mm
+                </p>
+              ))}
+              {candidate.raw && (
+                <details>
+                  <summary>읽은 원문</summary>
+                  <pre>{candidate.raw}</pre>
+                </details>
+              )}
+              <p>바뀌지 않은 값은 기존값일 수 있어요. {candidate.notes.join(' · ')}</p>
+              <button onClick={() => start(candidate.next)}>검토 후 적용</button>
+              <button onClick={() => review(undefined)}>취소</button>
+            </div>
+          )}
+          <fieldset disabled={loading || !!candidate}>
+            <label>
+              모델
               <select
-                aria-label={k + ' 출처'}
-                value={a.sources[k]}
-                onChange={(e) => patch({ sources: { ...a.sources, [k]: e.target.value } })}
+                value={a.kind}
+                onChange={(e) => {
+                  const next = draft(e.target.value as Kind)
+                  set({
+                    ...a,
+                    kind: next.kind,
+                    name: a.name === draft(a.kind).name ? next.name : a.name,
+                    brand: a.brand,
+                    url: a.url,
+                    image: a.image,
+                  })
+                }}
               >
-                {sources.map((s) => (
-                  <option key={s}>{s}</option>
+                {catalog.map(([k, n]) => (
+                  <option key={k} value={k}>
+                    {n}
+                  </option>
                 ))}
               </select>
-            </div>
-          ))}
+            </label>
+            <Preview value={a} />
+            {(['name', 'brand', 'url', 'material', 'color'] as const).map((k, i) => (
+              <label key={k}>
+                {['제품명', '브랜드', '링크', '소재', '대표색'][i]}
+                <input
+                  type={k === 'color' ? 'color' : 'text'}
+                  value={a[k]}
+                  onChange={(e) => patch({ [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <p>치수와 출처 · mm</p>
+            {axes.map((k, i) => (
+              <div key={k} className="assetAxis">
+                <label>
+                  {['가로', '깊이', '높이'][i]}
+                  <input
+                    type="number"
+                    min="1"
+                    max="20000"
+                    value={a[k] || ''}
+                    onChange={(e) =>
+                      patch({
+                        [k]: Math.min(20000, Math.max(0, +e.target.value)),
+                        sources: { ...a.sources, [k]: '미확인' },
+                      })
+                    }
+                  />
+                </label>
+                <select
+                  aria-label={k + ' 출처'}
+                  value={a.sources[k]}
+                  onChange={(e) => patch({ sources: { ...a.sources, [k]: e.target.value } })}
+                >
+                  {sources.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </fieldset>
           {error && <p role="alert">{error}</p>}
-          <button className="assetAction" onClick={register}>
+          <button className="assetAction" disabled={loading || !!candidate} onClick={register}>
             내 제품에 저장
           </button>
         </div>

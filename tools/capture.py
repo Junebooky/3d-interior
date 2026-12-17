@@ -10,13 +10,19 @@ folder = Path(sys.argv[-1]).resolve()
 capture = json.loads((folder / 'capture.json').read_text())
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(folder / 'plan.glb'))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from finishes import decorate
+decorate(capture)
 scene = bpy.context.scene
+scene.view_settings.view_transform = 'AgX'
+scene.view_settings.look = 'AgX - Medium High Contrast'
 scene.render.engine = 'CYCLES'
 scene.cycles.samples = int(os.getenv('SAMPLES', 32))
-scene.cycles.use_denoising = False
+scene.cycles.use_denoising = hasattr(bpy.app.build_options, 'openimagedenoise') and bpy.app.build_options.openimagedenoise
+scene.cycles.use_adaptive_sampling = True
 scene.world = bpy.data.worlds.new('Daylight')
 scene.world.use_nodes = True
-scene.world.node_tree.nodes['Background'].inputs[0].default_value = (1.3, 1.45, 1.7, 1)
+scene.world.node_tree.nodes['Background'].inputs[0].default_value = (2.1, 2.45, 3.1, 1)
 scene.render.image_settings.file_format = 'JPEG'
 scene.render.image_settings.quality = 95
 width = int(os.getenv('WIDTH', 2048))
@@ -32,7 +38,7 @@ for f in capture['floors']:
     bpy.context.object.dimensions = (f['w']/1000, f['d']/1000, .08)
     bpy.ops.object.light_add(type='AREA', location=(x, y, height-.035))
     lamp = bpy.context.object
-    lamp.data.energy = min(240, f['w'] * f['d'] / 90000)
+    lamp.data.energy = min(190, f['w'] * f['d'] / 135000)
     lamp.data.size = min(1.2, f['w']/1200, f['d']/1200)
     lamp.visible_camera = False
 bpy.ops.object.camera_add(rotation=(pi/2, 0, 0))

@@ -153,7 +153,7 @@ export function trace(data: Uint8ClampedArray, w: number, h: number, plan: Drawi
   }
   return result
 }
-export function planModel(p: Drawing) {
+export function planModel(p: Drawing, renderDetail = false) {
   checkDrawing(p)
   const group = new T.Group()
   for (const [index, b] of p.blocks.entries()) {
@@ -169,7 +169,8 @@ export function planModel(p: Drawing) {
       group.add(mesh)
     }
     if (b.type === '제품' && b.product) {
-      const mesh = furniture(instantiate(b.product))
+      const mesh = furniture(instantiate(b.product), { renderDetail })
+      mesh.name = 'product-' + index
       mesh.position.set((b.x + b.w / 2) / 1000, b.z / 1000, (b.y + b.d / 2) / 1000)
       mesh.rotation.y = (-(b.turn ?? 0) * Math.PI) / 2
       group.add(mesh)

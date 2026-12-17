@@ -1,3 +1,5 @@
+import { PlanShelf } from './PlanShelf.tsx'
+import { analyze, type Label } from './analysis.ts'
 import { Viewer } from '@photo-sphere-viewer/core'
 import { cameras } from './plan.ts'
 import { assetKey, type Asset } from './assets.ts'
@@ -122,6 +124,34 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
       if (ticket === job.current) wait(false)
     }
   }
+  const [labels, setLabels] = useState<Label[]>([])
+  const [target, chooseLabel] = useState<Label>()
+  const [reading, setReading] = useState(false)
+  const scan = useRef(0)
+  useEffect(() => {
+    scan.current++
+    setReading(false)
+    setLabels([])
+    chooseLabel(undefined)
+  }, [p.image])
+  async function recognize() {
+    const ticket = ++scan.current
+    setReading(true)
+    message('')
+    chooseLabel(undefined)
+    try {
+      const data = await analyze('plan', p.image)
+      if (ticket !== scan.current) return
+      const found = data.labels?.filter((l) => l.mm > 0 && l.score >= 30) ?? []
+      setLabels(found)
+      if (!found.length)
+        message('숫자를 찾지 못했어요. 더 선명한 도면을 사용하거나 기준 거리를 직접 입력하세요.')
+    } catch (e) {
+      if (ticket === scan.current) message((e as Error).message)
+    } finally {
+      if (ticket === scan.current) setReading(false)
+    }
+  }
   const b = p.blocks[index]
   const conflicts = clashes(p)
   function addProduct(a: Asset) {
@@ -211,8 +241,9 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
       const axis = w > d ? 'width' : 'depth',
         delta = Math.max(w, d)
       if (!delta) return
-      const mm = Number(prompt((w > d ? '가로' : '세로') + ' 실제 길이(mm)'))
+      const mm = Number(prompt((w > d ? '가로' : '세로') + ' 실제 길이(mm)', target ? String(target.mm) : ''))
       if (!mm) return
+      chooseLabel(undefined)
       const length = Math.round((p[axis] * mm) / delta)
       guard(() => replace(checkDrawing({ ...p, [axis]: length })))
     } else if (w && d && p.blocks.length < 600) {
@@ -326,6 +357,17 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
                         }}
                       />
                     ))}
+                    {target && (
+                      <circle
+                        cx={target.x * p.width}
+                        cy={target.y * p.depth}
+                        r={p.width / 40}
+                        fill="none"
+                        stroke="#e36a28"
+                        strokeWidth={p.width / 400}
+                        pointerEvents="none"
+                      />
+                    )}
                     {first && <circle cx={first[0]} cy={first[1]} r={p.width / 160} fill="#f36924" />}
                   </svg>
                 </div>
@@ -357,6 +399,13 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
                 </>
               ) : (
                 <>
+                  <PlanShelf
+                    drawing={p}
+                    open={(next) => {
+                      replace(next)
+                      select('선택')
+                    }}
+                  />
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp,.json"
@@ -371,6 +420,35 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
                     이미지나 저장한 JSON을 여세요. 가로와 세로 기준선의 양 끝을 각각 찍고 길이를 입력하세요.
                     기본 치수와 감지 결과는 추정값이에요.
                   </p>
+                  {!!p.image && !p.blocks.length && (
+                    <>
+                      <button disabled={reading} onClick={recognize}>
+                        {reading ? '도면 숫자 읽는 중…' : '도면 치수 읽기'}
+                      </button>
+                      {!!labels.length && (
+                        <>
+                          <p>
+                            숫자를 선택해 원본 위치를 확인하고, 해당 치수선 양 끝을 누르세요. 단위는 mm예요.
+                          </p>
+                          <div style={{ maxHeight: 135, overflow: 'auto' }}>
+                            {labels.map((l, i) => (
+                              <button
+                                key={i}
+                                aria-pressed={target === l}
+                                onClick={() => {
+                                  chooseLabel(l)
+                                  select('기준 거리')
+                                  mark(undefined)
+                                }}
+                              >
+                                {l.mm}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
                   {(['width', 'depth', 'height'] as const).map((k, i) => (
                     <label key={k}>
                       {['이미지 전체 폭', '전체 깊이', '천장 높이'][i]}
@@ -407,6 +485,7 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
                       aria-pressed={mode === t}
                       onClick={() => {
                         mark(undefined)
+                        chooseLabel(undefined)
                         select(t)
                       }}
                     >
@@ -486,7 +565,7 @@ export function PlanStudio({ assets }: { assets: Asset[] }) {
                       </button>
                     </>
                   )}
-                  <p>단위 mm · 닫기 전에 JSON으로 저장하세요.</p>
+                  <p>단위 mm · 내 도면 또는 JSON으로 저장하세요.</p>
                 </>
               )}
             </section>
