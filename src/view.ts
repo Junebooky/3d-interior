@@ -127,6 +127,8 @@ export class View {
     if(t>=1) {
       this.cutMotion=undefined
       if(!this.state.cut)this.renderer.clippingPlanes=[]
+      // Restore exact capped geometry at the end of the visual transition.
+      this.sync(this.state,true)
     }
     return t<1
   }
@@ -245,7 +247,7 @@ export class View {
     this.request()
     return true
   }
-  sync(next: ViewState) {
+  sync(next: ViewState, rebuildCut = false) {
     const prev = this.state
     this.state = next
     const { house: h, layout: l, mode } = next
@@ -284,13 +286,15 @@ export class View {
       prev.layout.style.bath !== l.style.bath ||
       prev.layout.style.photoreal !== l.style.photoreal ||
       prev.cut !== next.cut ||
-      prev.lid !== next.lid
+      prev.lid !== next.lid || rebuildCut
     ) {
+      const maxCut=this.cutMotion?Math.max(this.cutMotion.from,this.cutMotion.to):next.cut
+      const geometryCut=maxCut>=h.config.height?0:maxCut
       dispose(this.house)
-      this.house = shell(h, l.style, mode, next.cut, next.lid, () => this.request())
+      this.house = shell(h, l.style, mode, geometryCut, next.lid, () => this.request())
       this.scene.add(this.house)
       dispose(this.bathGroup)
-      this.bathGroup = createBathDetails(h, l.style, mode, next.cut, next.lid, () => this.request())
+      this.bathGroup = createBathDetails(h, l.style, mode, geometryCut, next.lid, () => this.request())
       this.scene.add(this.bathGroup)
       dispose(this.interiorLightsGroup)
       this.interiorLightsGroup = createInteriorLights(h, l.style, mode)
@@ -300,7 +304,7 @@ export class View {
       applyCover(this.bayCoverGroup, this.bayCoverState.current)
       this.scene.add(this.bayCoverGroup)
       dispose(this.doorsGroup)
-      const builtDoors = createDoors(h, l.style, mode, next.cut, next.lid)
+      const builtDoors = createDoors(h, l.style, mode, geometryCut, next.lid)
       this.doorsGroup = builtDoors.group
       this.doorRigs = builtDoors.rigs
       for (const [id, rig] of this.doorRigs) {
