@@ -1,5 +1,6 @@
 import { FinishOption } from './FinishOption.tsx'
-import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName } from './fixture-options.ts'
+import { FinishNavigation, type FinishCategory, type BathCategory } from './FinishNavigation.tsx'
+import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName, type FixtureKey } from './fixture-options.ts'
 import { SampleLibrary } from './SampleLibrary.tsx'
 import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
@@ -209,6 +210,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
     [vrMode, setVrMode] = useState(false),
     [photos, setPhotos] = useState(false),
     [residents, setResidents] = useState({ woman: false, man: false })
+  const [finishCategory, setFinishCategory] = useState<FinishCategory>('style')
+  const [bathCategory, setBathCategory] = useState<BathCategory>('wall')
+  const [openFixture, setOpenFixture] = useState<FixtureKey | null>('basin')
+  const finishScroll = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (tool === 'style' && finishScroll.current) finishScroll.current.scrollTop = 0
+  }, [tool, finishCategory, bathCategory])
   const [spaceTab,setSpaceTab]=useState<SpaceTab>('browse')
   const [spaceRoom,setSpaceRoom]=useState('')
   const pendingRoom = useRef('')
@@ -690,6 +698,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
       toast(
         `${res.name} ${res.open ? '열림' : '닫힘'} · ${res.collisions.length ? res.collisions.join(', ') + ' — 문과 부딪혀요!' : '간섭 없음'}`,
       )
+    } else if (!g.moved && !g.pan && tool === 'style') {
+      const part = v.part(e.clientX, e.clientY)
+      if (part && (part.role === 'wall' || part.role === 'floor')) {
+        paint(part.id)
+        setFinishCategory('partial')
+      }
     } else if (!g.moved && !g.pan && mode !== 'walk') {
       if (tool === 'meter') {
         const p = e.altKey ? g.ground : v.snapMeasure(g.ground)
@@ -698,9 +712,6 @@ function App({ start, problem }: { start: Project; problem: string }) {
           else p.y = points[0].y
         }
         mark(points.length === 1 ? [points[0], p] : [p])
-      } else if (tool === 'style') {
-        const part = v.part(e.clientX, e.clientY)
-        paint(part?.id ?? '')
       } else if (g.pendingBuiltIn) choose('', g.pendingBuiltIn)
       else if (tool === 'detail' || tool === 'builtIn') choose()
       else if (tool === 'select') {
@@ -1086,7 +1097,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
               <X />
             </button>
           </div>
-          <div className="body">
+          {tool === 'style' && <FinishNavigation category={finishCategory} bath={bathCategory} onCategory={setFinishCategory} onBath={setBathCategory} />}
+          <div className={'body' + (tool === 'style' ? ' finish-body' : '')} ref={tool === 'style' ? finishScroll : undefined}>
             {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
             {tool === 'detail' && f && (
               <Detail
@@ -1190,6 +1202,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
               }
               return (
                 <>
+                  <div className="finish-category-panel" hidden={finishCategory !== 'materials'}>
                   <SampleLibrary project={project} read={readImageDataUrl}
                     apply={(v,add)=>{
                       const next=revise(installSample(layout,house,v,defaultBath()))
@@ -1198,8 +1211,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       toast(v.target==='paper'?'일반 벽에 적용했어요.':'두 욕실에 함께 적용했어요.')
                     }}
                     remove={id=>commit({...project,samples:project.samples?.filter(v=>v.id!==id)})}/>
+                  </div>
+                  <div className="finish-category-panel" hidden={finishCategory !== 'sheet'}>
                   <FinishSheet samples={project.samples} house={house} layout={layout} save={brief=>commit(revise({brief}))}
                     labels={[...wallpaperLabels,['custom','직접 등록'],...tileLabels,...hardwareLabels,...partitionLabels]} />
+                  </div>
+                  {finishCategory === 'style' && <div className="finish-category-panel" aria-label="전체 스타일 설정">
                   <h3>추천 스타일</h3>
                   <div className="columns two">
                     {presets.map(([name, c1, c2], i) => (
@@ -1234,7 +1251,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       />
                     ))}
                   </section>
-                  <section>
+                  </div>}
+                  {finishCategory === 'wallpaper' && <div className="finish-category-panel" aria-label="벽지 설정">
                     <h3>벽지 질감 · 패턴</h3>
                     <button className="wide" onClick={()=>{change(unify(house,st));toast('부분 벽지를 기본 벽지로 통일했어요.')}}>모든 방 벽지 통일</button>
                     <p>기본 색상과 패턴으로 맞춰요. 타일·아트월과 바닥의 부분 설정은 유지해요.</p>
@@ -1264,16 +1282,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         }}
                       />
                     </label>
-                  </section>
-                  <section>
-                    <h3>화장실 인테리어</h3>
+                  </div>}
+                  {finishCategory === 'bath' && <div className="finish-category-panel finish-bath" aria-label="욕실 설정">
+                    <h3>욕실 인테리어</h3>
                     <p>공용·부부 욕실에 함께 적용돼요. 보기 버튼은 시점만 바꿔요.</p>
-                    <div className="columns two">
-                      {combinations.map(([name,v])=><button key={name} className="sample"
-                        onClick={()=>updateBath({...v,partition:bath.partition,mirrorLed:bath.mirrorLed})}>
-                        <span style={{background:'linear-gradient(130deg,'+v.wallColor+' 50%,'+v.floorColor+' 50%)'}}/>{name}
-                      </button>)}
-                    </div>
                     <div className="columns two">
                       <button
                         type="button"
@@ -1300,7 +1312,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         부부 욕실 보기
                       </button>
                     </div>
-                    <p>벽 타일</p>
+                    {bathCategory === 'wall' && <div className="finish-bath-panel" aria-label="욕실 벽 설정">
+                    <h3>벽 타일</h3>
                     <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
                         <FinishOption key={id} variant={id} label={label} active={bath.wallTile === id}
@@ -1319,7 +1332,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       value={bath.wallColor}
                       set={(v) => updateBath({ wallColor: v })}
                     />
-                    <p>바닥 타일</p>
+                    <section><h3>욕실 추천 조합</h3>
+                    <div className="columns two">
+                      {combinations.map(([name,v])=><button key={name} className="sample"
+                        onClick={()=>updateBath({...v,partition:bath.partition,mirrorLed:bath.mirrorLed})}>
+                        <span style={{background:'linear-gradient(130deg,'+v.wallColor+' 50%,'+v.floorColor+' 50%)'}}/>{name}
+                      </button>)}
+                    </div>
+                    </section>
+                    </div>}
+                    {bathCategory === 'floor' && <div className="finish-bath-panel" aria-label="욕실 바닥 설정">
+                    <h3>바닥 타일</h3>
                     <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
                         <FinishOption key={id} variant={id} label={label} active={bath.floorTile === id}
@@ -1338,41 +1361,34 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       value={bath.floorColor}
                       set={(v) => updateBath({ floorColor: v })}
                     />
-                    <Swatch
-                      name="타일 줄눈 색상"
-                      value={bath.groutColor}
-                      set={(v) => updateBath({ groutColor: v })}
-                    />
-                    <label>
-                      <div className="line">
-                        줄눈 두께
-                        <b>{bath.groutWidth.toFixed(1)} mm</b>
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={4}
-                        step={0.5}
-                        value={bath.groutWidth}
-                        onChange={(e) => updateBath({ groutWidth: +e.target.value })}
-                      />
-                    </label>
+                    </div>}
+                    {bathCategory === 'fixtures' && <div className="finish-bath-panel" aria-label="욕실 설비 설정">
                     <h3>욕실 설비 디자인</h3>
                     <p>두 욕실에 함께 적용해요. 욕조는 공용 욕실에만 있어요. 설비 위치와 치수는 그대로 유지해요. 기준 모델 이미지는 공용 욕실의 기본 치수와 니켈 수전을 기준으로 촬영해요.</p>
                     {fixtureKeys.map(k=>(
-                      <div key={k}>
-                        <p>{fixtureTitles[k]}</p>
-                        <div className="finish-option-grid" role="group" aria-label={fixtureTitles[k]}>
-                          {Object.entries(fixtureOptions[k]).map(([id,label])=>(
-                            <FinishOption key={id} kind={k} variant={id} label={label}
-                              active={(bath.fixtures?.[k]??'standard')===id} color={bath.hardware}
-                              onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})} />
-                          ))}
+                      <div className="finish-fixture-section" key={k}>
+                        <button className="finish-fixture-toggle" type="button"
+                          aria-expanded={openFixture===k} aria-controls={'finish-fixture-'+k}
+                          onClick={()=>setOpenFixture(v=>v===k?null:k)}>
+                          <span>{fixtureTitles[k]}</span>
+                          <small aria-hidden="true">{fixtureName(k,bath.fixtures)}</small>
+                          <ChevronDown aria-hidden="true"/>
+                        </button>
+                        <div id={'finish-fixture-'+k} hidden={openFixture!==k}>
+                          {openFixture===k&&<div className="finish-option-grid" role="group" aria-label={fixtureTitles[k]}>
+                            {Object.entries(fixtureOptions[k]).map(([id,label])=>(
+                              <FinishOption key={id} kind={k} variant={id} label={label}
+                                active={(bath.fixtures?.[k]??'standard')===id} color={bath.hardware}
+                                onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})} />
+                            ))}
+                          </div>}
                         </div>
                       </div>
                     ))}
                     <button className="wide" onClick={()=>updateBath({fixtures:undefined})}>설비 디자인 초기화</button>
-                    <p>수전 · 하드웨어</p>
+                    </div>}
+                    {bathCategory === 'other' && <div className="finish-bath-panel" aria-label="욕실 기타 설정">
+                    <h3>수전 · 하드웨어</h3>
                     <div className="finish-option-grid two-up">
                       {hardwareLabels.map(([id, label]) => (
                         <FinishOption key={id} variant={id} label={label} active={bath.hardware === id}
@@ -1414,11 +1430,34 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         label={v?v+' mm':'선반 없음'} active={(bath.shelfDepth??0)===v}
                         onClick={()=>updateBath({shelfDepth:v})}/>)}
                     </div>
-                  </section>
-                  <section>
-                    <h3>부분 마감 (클릭 선택)</h3>
+                    <section><h3>공통 줄눈</h3>
+                    <Swatch
+                      name="타일 줄눈 색상"
+                      value={bath.groutColor}
+                      set={(v) => updateBath({ groutColor: v })}
+                    />
+                    <label>
+                      <div className="line">
+                        줄눈 두께
+                        <b>{bath.groutWidth.toFixed(1)} mm</b>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={4}
+                        step={0.5}
+                        value={bath.groutWidth}
+                        onChange={(e) => updateBath({ groutWidth: +e.target.value })}
+                      />
+                    </label>
+                    </section>
+                    </div>}
+                  </div>}
+                  {finishCategory === 'partial' && <div className="finish-category-panel" aria-label="부분 마감 설정">
+                    <h3>부분 마감</h3>
                     <p>3D/1인칭 화면에서 특정 벽면이나 바닥을 누르면 그 면만 벽지/타일을 바꿀 수 있어요.</p>
-                    {surface === 'bath' || surface === 'ensuite' ? <p>욕실 바닥은 위의 공통 설정에서 변경해 주세요.</p> : surface && (
+                    {!surface && <div className="finish-empty"><MousePointer2/><b>변경할 벽이나 바닥을 선택해 주세요.</b></div>}
+                    {surface === 'bath' || surface === 'ensuite' ? <><p>욕실 바닥은 두 욕실에 함께 적용돼요.</p><button className="wide" onClick={()=>{setFinishCategory('bath');setBathCategory('floor')}}>욕실 바닥 설정 열기</button></> : surface && (
                       <>
                         <Swatch
                           name={house.rooms.find((r) => r.id === surface)?.name ?? '선택한 벽·바닥'}
@@ -1477,7 +1516,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     >
                       부분 마감 초기화
                     </button>
-                  </section>
+                  </div>}
                 </>
               )
             })()}

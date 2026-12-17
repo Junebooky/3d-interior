@@ -125,8 +125,8 @@ export function SampleLibrary({
     if (fileRef.current) fileRef.current.value = ''
   }
   return (
-    <details className="finish-sheet samples">
-      <summary>내 자재 · 사진과 제품 등록 ({samples.length})</summary>
+    <div className="finish-sheet samples">
+      <h3>내 자재 · 사진과 제품 등록 ({samples.length})</h3>
       {samples.length > 0 && (
         <input
           aria-label="내 자재 검색"
@@ -295,6 +295,6 @@ export function SampleLibrary({
       <button className="wide primary" disabled={busy} onClick={register}>
         {busy ? '처리 중' : '등록하고 적용'}
       </button>
-    </details>
+    </div>
   )
 }
