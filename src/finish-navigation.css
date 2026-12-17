@@ -85,3 +85,21 @@
   .finish-body { padding-top: 12px; }
 }
 @media(prefers-reduced-motion:reduce) { .finish-navigation button { transition: none; } }
+
+.finish-fixture-section { border-bottom: 1px solid var(--line); }
+.finish-fixture-toggle {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  text-align: left;
+  padding: 10px 3px;
+}
+.finish-fixture-toggle span { flex: 0 1 auto; font-weight: 500; }
+.finish-fixture-toggle small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.finish-fixture-toggle svg { width: 15px; height: 15px; transition: transform .16s; }
+.finish-fixture-toggle[aria-expanded="true"] { color: var(--blue); }
+.finish-fixture-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.finish-fixture-section > [hidden] { display: none !important; }
+@media(prefers-reduced-motion:reduce) { .finish-fixture-toggle svg { transition: none; } }

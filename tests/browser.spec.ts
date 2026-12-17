@@ -8,6 +8,10 @@ const finishCategory = (p: Page, name: string) =>
   p.getByRole('navigation', { name: '마감 카테고리' }).getByRole('button', { name, exact: true }).click()
 const bathCategory = (p: Page, name: string) =>
   p.getByRole('navigation', { name: '욕실 카테고리' }).getByRole('button', { name, exact: true }).click()
+async function fixtureCategory(p: Page, name: string) {
+  const toggle=p.locator('.finish-fixture-toggle').filter({has:p.getByText(name,{exact:true})})
+  if(await toggle.getAttribute('aria-expanded')!=='true') await toggle.click()
+}
 async function enter(p: Page, label: string, value: string) {
   const input = p.getByLabel(label, { exact: true })
   await input.fill(value)
@@ -876,7 +880,11 @@ test('both bathrooms share fixture designs through presets, reload, reset and un
     '원형 레인샤워',
     '블랙 프레임',
   ]
-  for (const name of variants) await button(p, name).click()
+  const groups = ['세면대','변기','욕조 · 공용만','수전 형태','샤워기','거울장']
+  for (const [i,name] of variants.entries()) {
+    await fixtureCategory(p,groups[i])
+    await button(p,name).click()
+  }
   await frame(p)
   expect((await canvas.screenshot()).equals(before)).toBe(false)
   await button(p, '부부 욕실 보기').click()
@@ -888,7 +896,10 @@ test('both bathrooms share fixture designs through presets, reload, reset and un
   await button(p, '마감').click()
   await finishCategory(p, '욕실')
   await bathCategory(p, '설비')
-  for (const name of variants) await expect(button(p, name)).toHaveAttribute('aria-pressed', 'true')
+  for (const [i,name] of variants.entries()) {
+    await fixtureCategory(p,groups[i])
+    await expect(button(p,name)).toHaveAttribute('aria-pressed','true')
+  }
   const sheet = p.locator('.finish-sheet:not(.samples)')
   await finishCategory(p, '마감 명세')
   const rooms = sheet.locator('tr').filter({ hasText: /욕실 설비/ })
@@ -899,6 +910,7 @@ test('both bathrooms share fixture designs through presets, reload, reset and un
   await finishCategory(p, '욕실')
   await bathCategory(p, '설비')
   await button(p, '설비 디자인 초기화').click()
+  await fixtureCategory(p,'세면대')
   await expect(button(p, '기본 세면대')).toHaveAttribute('aria-pressed', 'true')
   await button(p, '실행 취소').click()
   await expect(button(p, '오크 서랍장')).toHaveAttribute('aria-pressed', 'true')

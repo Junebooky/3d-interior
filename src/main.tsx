@@ -1,6 +1,6 @@
 import { FinishOption } from './FinishOption.tsx'
 import { FinishNavigation, type FinishCategory, type BathCategory } from './FinishNavigation.tsx'
-import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName } from './fixture-options.ts'
+import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName, type FixtureKey } from './fixture-options.ts'
 import { SampleLibrary } from './SampleLibrary.tsx'
 import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
@@ -212,6 +212,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     [residents, setResidents] = useState({ woman: false, man: false })
   const [finishCategory, setFinishCategory] = useState<FinishCategory>('style')
   const [bathCategory, setBathCategory] = useState<BathCategory>('wall')
+  const [openFixture, setOpenFixture] = useState<FixtureKey | null>('basin')
   const finishScroll = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (tool === 'style' && finishScroll.current) finishScroll.current.scrollTop = 0
@@ -1365,14 +1366,22 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     <h3>욕실 설비 디자인</h3>
                     <p>두 욕실에 함께 적용해요. 욕조는 공용 욕실에만 있어요. 설비 위치와 치수는 그대로 유지해요. 기준 모델 이미지는 공용 욕실의 기본 치수와 니켈 수전을 기준으로 촬영해요.</p>
                     {fixtureKeys.map(k=>(
-                      <div key={k}>
-                        <p>{fixtureTitles[k]}</p>
-                        <div className="finish-option-grid" role="group" aria-label={fixtureTitles[k]}>
-                          {Object.entries(fixtureOptions[k]).map(([id,label])=>(
-                            <FinishOption key={id} kind={k} variant={id} label={label}
-                              active={(bath.fixtures?.[k]??'standard')===id} color={bath.hardware}
-                              onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})} />
-                          ))}
+                      <div className="finish-fixture-section" key={k}>
+                        <button className="finish-fixture-toggle" type="button"
+                          aria-expanded={openFixture===k} aria-controls={'finish-fixture-'+k}
+                          onClick={()=>setOpenFixture(v=>v===k?null:k)}>
+                          <span>{fixtureTitles[k]}</span>
+                          <small aria-hidden="true">{fixtureName(k,bath.fixtures)}</small>
+                          <ChevronDown aria-hidden="true"/>
+                        </button>
+                        <div id={'finish-fixture-'+k} hidden={openFixture!==k}>
+                          {openFixture===k&&<div className="finish-option-grid" role="group" aria-label={fixtureTitles[k]}>
+                            {Object.entries(fixtureOptions[k]).map(([id,label])=>(
+                              <FinishOption key={id} kind={k} variant={id} label={label}
+                                active={(bath.fixtures?.[k]??'standard')===id} color={bath.hardware}
+                                onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})} />
+                            ))}
+                          </div>}
                         </div>
                       </div>
                     ))}
