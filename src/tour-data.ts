@@ -68,6 +68,51 @@ export function shot(p: Project, id: Zone, height = 1600) {
   }
 }
 
+
+// Keep the seven legacy IDs and camera JSON unchanged. Additional stations
+// have independent storage/render keys and never overwrite the room default.
+export const extraStations = ['living-window','living-entry','kitchen-counter','master-window'] as const
+export type StationId = Zone | (typeof extraStations)[number]
+export const stationIds:readonly StationId[] = [...zones,...extraStations]
+const extras:Record<(typeof extraStations)[number],{room:Zone;label:string;dx:number;dy:number}> = {
+  'living-window':{room:'living',label:'창가',dx:0,dy:.32},
+  'living-entry':{room:'living',label:'복도 쪽',dx:-.32,dy:-.32},
+  'kitchen-counter':{room:'kitchen',label:'조리대 쪽',dx:.22,dy:-.30},
+  'master-window':{room:'master',label:'창가',dx:0,dy:.31},
+}
+export function isStation(id:string):id is StationId {return (stationIds as readonly string[]).includes(id)}
+export function stationRoom(id:StationId):Zone {return id in extras?extras[id as keyof typeof extras].room:id as Zone}
+export function stationLabel(id:StationId) {return id in extras?extras[id as keyof typeof extras].label:'기본 시점'}
+export function stationName(id:StationId) {return zoneNames[stationRoom(id)]+(id in extras?' · '+stationLabel(id):'')}
+export type TourCamera = Omit<ReturnType<typeof shot>,'id'|'links'> & {id:StationId;links:StationId[]}
+export function tourStations(p:Project,height=1600):TourCamera[] {
+  const l=p.layouts[p.active],h=build(p.config,p.doorWidths,p.mirrored,l.builtIns)
+  const primary:TourCamera[]=zones.flatMap(id=>{try{return [shot(p,id,height)]}catch{return []}})
+  const result=[...primary]
+  for(const id of extraStations){
+    const spec=extras[id],base=primary.find(c=>c.id===spec.room),r=h.rooms.find(r=>r.id===spec.room)
+    if(!base||!r)continue
+    const desired={x:r.x+(p.mirrored?1:-1)*spec.dx*r.w,y:r.y+spec.dy*r.d}
+    const candidates:{x:number;y:number}[]=[]
+    for(let x=Math.ceil((r.x-r.w/2+220)/100)*100;x<=r.x+r.w/2-220;x+=100)
+      for(let y=Math.ceil((r.y-r.d/2+220)/100)*100;y<=r.y+r.d/2-220;y+=100)
+        candidates.push({x,y})
+    const eye=candidates.sort((a,b)=>Math.hypot(a.x-desired.x,a.y-desired.y)-Math.hypot(b.x-desired.x,b.y-desired.y))
+      .find(pt=>result.filter(c=>stationRoom(c.id)===spec.room).every(c=>Math.hypot(c.x-pt.x,c.y-pt.y)>=850)&&walkable(pt,h,l.items))
+    if(!eye)continue
+    result.push({...base,...eye,id,yaw:Math.atan2(r.x-eye.x,eye.y-r.y)*180/Math.PI,links:[spec.room]})
+  }
+  return result.map(c=>({...c,links:[...new Set([...c.links,...result.filter(v=>v.id!==c.id&&stationRoom(v.id)===stationRoom(c.id)).map(v=>v.id)])].filter(id=>result.some(v=>v.id===id))}))
+}
+export function tourShot(p:Project,id:StationId,height=1600):TourCamera {
+  const cam=tourStations(p,height).find(c=>c.id===id)
+  if(!cam)throw Error('이 촬영 지점에 안전한 공간이 없어요.')
+  return cam
+}
+export function comparableViews(a:TourCamera,b:TourCamera) {
+  return a.id===b.id&&Math.hypot(a.x-b.x,a.y-b.y)<=50&&Math.abs(a.height-b.height)<=50
+}
+
 // Both shots and rooms share indirect lighting; changes anywhere in the scene affect revisions.
 export function revision(p: Project) {
   const l = p.layouts[p.active]
