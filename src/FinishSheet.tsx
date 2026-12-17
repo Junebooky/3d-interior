@@ -129,8 +129,8 @@ export function FinishSheet({
     </table>
   )
   return (
-    <details className="finish-sheet">
-      <summary>시공 상담표 · 자재비</summary>
+    <div className="finish-sheet">
+      <h3>시공 상담표 · 자재비</h3>
       <p>내 자재에서 적용한 제품명은 자동으로 채워져요. 단가는 이 시안에서 조정할 수 있어요.</p>
       {fields.map(([key, label]) => {
         const numeric = key === 'extra' || key.endsWith('Rate')
@@ -173,6 +173,6 @@ export function FinishSheet({
         </article>,
         document.body,
       )}
-    </details>
+    </div>
   )
 }
