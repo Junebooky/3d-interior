@@ -42,14 +42,15 @@ def render_studio(out, spec):
     scene.render.film_transparent = False
     # The public bathroom fixtures face plan +Y (Blender -Y).
     direction = Vector((-1.2 if spec['kind']=='tub' else 1.1, -2.5, 1.25))
+    front = Vector((0,-1,0))
     if spec['kind']=='mirror':
         cabinet = next((o for o in objects if o.name.startswith('bath.mcab')), None)
         mirror = next((o for o in objects if o.name.startswith('bath.mirror_')), None)
         if cabinet and mirror:
-            front = mirror.location - cabinet.location
-            front.z = 0
-            if front.length > .001:
-                front.normalize()
+            delta = mirror.location - cabinet.location
+            delta.z = 0
+            if delta.length > .001:
+                front = delta.normalized()
                 direction = front * 2.8 + Vector((-front.y, front.x, .45)) * .55
     bpy.ops.object.camera_add(location=center + direction.normalized() * radius * 3)
     camera = scene.camera = bpy.context.object
@@ -59,7 +60,7 @@ def render_studio(out, spec):
     camera.data.clip_end = max(100, radius*20)
     # Neutral backdrop and soft contact shadow; keep wall-mounted fixtures elevated.
     floor_z = lo.z - .003
-    if spec['kind'] in ('basin','wc','tub'):
+    if spec['kind'] in ('basin','wc','tub','mirror','shower'):
         floor_z = min(floor_z, -.003)
     bpy.ops.mesh.primitive_plane_add(size=radius*24, location=(center.x,center.y,floor_z))
     floor = bpy.context.object
@@ -69,6 +70,14 @@ def render_studio(out, spec):
     mat.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (.73,.76,.79,1)
     mat.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = .85
     floor.data.materials.append(mat)
+    if spec['kind'] in ('mirror','shower') or spec['id'] in ('basin.floating','basin.oak','wc.suspended'):
+        # Backdrop is context only, not part of the exported model.
+        rear = min(p.dot(front) for p in points) - .012
+        wall_center = center + front * (rear - center.dot(front))
+        bpy.ops.mesh.primitive_plane_add(size=radius*5, location=wall_center)
+        wall = bpy.context.object
+        wall.rotation_euler = front.to_track_quat('Z','Y').to_euler()
+        wall.data.materials.append(mat)
     for offset,power,scale in [((-2,-3,4),650,3),((3,-1,2),300,2.5),((0,3,3),420,2)]:
         bpy.ops.object.light_add(type='AREA',location=center+Vector(offset)*radius)
         lamp=bpy.context.object
