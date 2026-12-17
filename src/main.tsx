@@ -347,7 +347,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     )
       choose()
   }
-  function add(k: Kind, p?: Point,asset?:Asset) {
+  function add(k: Kind, p?: Point,asset?:Asset,register=false) {
     if (items.length >= 300) {
       toast('한 시안에 최대 300개까지 추가할 수 있어요.')
       return
@@ -366,7 +366,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
       next.x += old * (project.mirrored ? -130 : 130)
       next.y += old * 130
     }
-    commit(revise({ items: [...items, next] }))
+    const placed=revise({ items: [...items, next] })
+    if(register&&asset)placed.assets=[asset,...(project.assets??[])]
+    commit(placed)
     choose(next.id)
     ceiling(false)
   }
@@ -1083,7 +1085,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           </div>
           <div className="body">
-            {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={a=>add(a.kind,undefined,a)} />}
+            {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
             {tool === 'detail' && f && (
               <Detail
                 f={f}

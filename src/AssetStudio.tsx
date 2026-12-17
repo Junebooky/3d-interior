@@ -1,3 +1,4 @@
+import { resolveLink } from './product-links.ts'
 import { analyze, suggest } from './analysis.ts'
 import { useState, useEffect, useRef } from 'react'
 import * as T from 'three'
@@ -67,7 +68,7 @@ export function AssetStudio({
   assets: Asset[]
   visible: (a: Asset) => boolean
   save: (a: Asset[]) => void
-  place: (a: Asset) => void
+  place: (a: Asset, register?: boolean) => void
 }) {
   const [a, set] = useState<Asset | null>(null)
   const [error, report] = useState('')
@@ -85,22 +86,33 @@ export function AssetStudio({
     }
   }
   const [loading, wait] = useState(false)
-  const [candidate, review] = useState<{ next: Asset; notes: string[]; raw: string }>()
+  const [candidate, review] = useState<{
+    next: Asset
+    notes: string[]
+    raw: string
+    origin?: string
+    reference?: string
+  }>()
   const job = useRef(0)
-  async function extract(mode: 'link' | 'vision' | 'ocr') {
+  async function extract(mode: 'link' | 'vision' | 'ocr', input = text) {
     if (!a) return
     const ticket = ++job.current
-    const url = mode === 'link' ? text.match(/https:\/\/[^\s]+/i)?.[0] || a.url : a.url
+    const url = mode === 'link' ? input.match(/https:\/\/[^\s]+/i)?.[0] || a.url : a.url
     wait(true)
     report('')
     review(undefined)
     try {
-      const result = await analyze(mode, mode === 'link' ? url : a.image!)
+      const info =
+        mode === 'link'
+          ? await resolveLink(url, assets, (u) => analyze('link', u), input.replace(url, '').trim())
+          : undefined
+      const result = info ? info.data : await analyze(mode, a.image!)
       if (ticket !== job.current) return
-      const proposal = suggest({ ...a, url }, result)
+      const proposal = suggest({ ...a, url: info?.url ?? url }, result)
       const raw = typeof result.text === 'string' ? result.text : ''
-      if (mode === 'ocr' && !raw.trim()) throw Error('문자를 찾지 못했어요. 규격 부분을 크게 캡처해 주세요.')
-      review({ ...proposal, raw })
+      if (mode === 'ocr' && !raw.trim())
+        throw Error('문자를 찾지 못했어요. 규격 부분을 크게 캡처해 주세요.')
+      review({ ...proposal, raw, origin: info?.origin, reference: info?.reference })
     } catch (e) {
       if (ticket === job.current) report((e as Error).message)
     } finally {
@@ -133,12 +145,13 @@ export function AssetStudio({
       report('12 MB 이하의 JPG, PNG, WebP 사진을 선택해 주세요.')
     }
   }
-  function register() {
+  function register(value = a!, andPlace = false) {
     try {
-      const v = validateAsset(a!)
+      const v = validateAsset(value)
       if (assets.some((b) => assetKey(b) === assetKey(v))) throw Error('이미 등록된 제품 버전이에요.')
       if (assets.length >= 100) throw Error('최대 100개까지 등록할 수 있어요.')
-      save([v, ...assets])
+      if (andPlace) place(v, true)
+      else save([v, ...assets])
       set(null)
     } catch (e) {
       report((e as Error).message)
@@ -170,6 +183,18 @@ export function AssetStudio({
             <textarea
               placeholder="제품명, 가로 × 깊이 × 높이, 링크 또는 제품 JSON"
               value={text}
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData('text/plain').trim()
+                if (
+                  /^https:\/\/\S+$/i.test(pasted) &&
+                  (!text ||
+                    e.currentTarget.selectionEnd - e.currentTarget.selectionStart === text.length)
+                ) {
+                  e.preventDefault()
+                  write(pasted)
+                  void extract('link', pasted)
+                }
+              }}
               onChange={(e) => write(e.target.value)}
             />
             <button
@@ -180,7 +205,8 @@ export function AssetStudio({
                     const parsed = JSON.parse(text)
                     if ('id' in parsed) start(validateAsset(parsed))
                     else review({ ...suggest(a, parsed), raw: text })
-                  } else start(readListing(text, a))
+                  } else if (/^https:\/\/\S+$/i.test(text.trim())) void extract('link')
+                  else start(readListing(text, a))
                 } catch {
                   report('제품 JSON 형식과 규격을 확인해 주세요.')
                 }
@@ -257,13 +283,25 @@ export function AssetStudio({
           {candidate && (
             <div className="reviewProduct">
               <b>{candidate.next.name}</b>
+              {candidate.origin && (
+                <p>
+                  {candidate.origin}{' '}
+                  {candidate.reference && (
+                    <a target="_blank" rel="noreferrer" href={candidate.reference}>
+                      규격 출처
+                    </a>
+                  )}
+                </p>
+              )}
+              <Preview value={candidate.next} />
               <p>
                 {candidate.next.brand} · {catalog.find(([k]) => k === candidate.next.kind)?.[1]} ·{' '}
                 {candidate.next.material} {candidate.next.color}
               </p>
               {axes.map((k, i) => (
                 <p key={k}>
-                  {['가로', '깊이', '높이'][i]} {a[k]} → {candidate.next[k]} mm
+                  {['가로', '깊이', '높이'][i]} {a[k]} → {candidate.next[k]} mm ·{' '}
+                  {candidate.next.sources[k]}
                 </p>
               ))}
               {candidate.raw && (
@@ -273,6 +311,9 @@ export function AssetStudio({
                 </details>
               )}
               <p>바뀌지 않은 값은 기존값일 수 있어요. {candidate.notes.join(' · ')}</p>
+              <button className="assetAction" onClick={() => register(candidate.next, true)}>
+                검토 후 저장·배치
+              </button>
               <button onClick={() => start(candidate.next)}>검토 후 적용</button>
               <button onClick={() => review(undefined)}>취소</button>
             </div>
@@ -301,7 +342,7 @@ export function AssetStudio({
                 ))}
               </select>
             </label>
-            <Preview value={a} />
+            {!candidate && <Preview value={a} />}
             {(['name', 'brand', 'url', 'material', 'color'] as const).map((k, i) => (
               <label key={k}>
                 {['제품명', '브랜드', '링크', '소재', '대표색'][i]}
@@ -343,7 +384,7 @@ export function AssetStudio({
             ))}
           </fieldset>
           {error && <p role="alert">{error}</p>}
-          <button className="assetAction" disabled={loading || !!candidate} onClick={register}>
+          <button className="assetAction" disabled={loading || !!candidate} onClick={() => register()}>
             내 제품에 저장
           </button>
         </div>
@@ -381,7 +422,8 @@ export function AssetStudio({
           <button
             aria-label={v.name + ' 등록 해제'}
             onClick={() => {
-              if (confirm('목록에서만 지울까요? 배치된 가구는 유지돼요.')) save(assets.filter((b) => b !== v))
+              if (confirm('목록에서만 지울까요? 배치된 가구는 유지돼요.'))
+                save(assets.filter((b) => b !== v))
             }}
           >
             ×

@@ -1,7 +1,10 @@
+import { analyze } from './analysis.ts'
+import { productUrl } from './product-links.ts'
 import { useRef, useState } from 'react'
 import { type Sample, targets, targetNames, validSample, validLink } from './samples.ts'
 import type { Project } from './project.ts'
 
+const tileOptions: Sample['size'][] = ['300x300', '300x600', '600x600', '600x1200']
 function blank(): Sample {
   return {
     id: crypto.randomUUID(),
@@ -65,7 +68,52 @@ export function SampleLibrary({
       wait(false)
     }
   }
+  const [notice, notify] = useState('')
+  async function lookup() {
+    wait(true)
+    error('')
+    notify('')
+    try {
+      const data = await analyze('link', productUrl(draft.url))
+      if (typeof data.name !== 'string' || !data.name.trim()) throw Error()
+      const specs = [data.name, data.text].join('\n')
+      const matches = [
+        ...specs.matchAll(/(?<![.\d×x*])([0-9]+)\s*[×x*]\s*([0-9]+)\s*(mm|cm)?(?![.\d]|\s*[×x*])/gi),
+      ]
+      const sizes = new Set(
+        matches.map((m) => {
+          const scale = m[3]?.toLowerCase() === 'cm' ? 10 : 1
+          return Number(m[1]) * scale + 'x' + Number(m[2]) * scale
+        }),
+      )
+      const size = tileOptions.find((v) => sizes.size === 1 && sizes.has(v))
+      set((old) =>
+        old.url !== draft.url
+          ? old
+          : {
+              ...old,
+              name: old.name || data.name!.trim().slice(0, 120),
+              sku: old.sku || (typeof data.sku === 'string' ? data.sku.slice(0, 80) : ''),
+              size: old.target !== 'paper' && old.size === draft.size && size ? size : old.size,
+            },
+      )
+      notify(
+        '빈 이름과 코드만 채웠어요. ' +
+          (draft.target === 'paper'
+            ? ''
+            : size
+              ? '규격 후보 ' + size + ' mm. '
+              : '규격을 직접 확인하세요. ') +
+          '등록 전 판매 옵션을 확인하세요.',
+      )
+    } catch {
+      error('자재 정보를 읽지 못했어요. 제품명과 규격을 직접 입력하세요.')
+    } finally {
+      wait(false)
+    }
+  }
   function register() {
+    notify('')
     const item = { ...draft, name: draft.name.trim(), sku: draft.sku.trim(), url: draft.url.trim() }
     if (samples.length >= 100) return error('등록 한도 100개에 도달했어요.')
     if (!validLink(item.url)) return error('http 또는 https 제품 링크를 확인하세요.')
@@ -171,12 +219,20 @@ export function SampleLibrary({
         제품 링크
         <input
           type="url"
+          disabled={busy}
           maxLength={1500}
           placeholder="https://"
           value={draft.url}
-          onChange={(e) => patch({ url: e.target.value })}
+          onChange={(e) => {
+            notify('')
+            patch({ url: e.target.value })
+          }}
         />
       </label>
+      <button disabled={busy || !draft.url.trim()} onClick={lookup}>
+        자재 링크 분석
+      </button>
+      {notice && <p role="status">{notice}</p>}
       <p>
         링크는 상담표에 저장돼요. 무늬를 보려면 타일 한 장 또는 벽지 패턴만 잘라 올리세요. 사진이 없으면
         지정 색상으로 표시해요.
@@ -217,7 +273,7 @@ export function SampleLibrary({
               value={draft.size}
               onChange={(e) => patch({ size: e.target.value as Sample['size'] })}
             >
-              {['300x300', '300x600', '600x600', '600x1200'].map((v) => (
+              {tileOptions.map((v) => (
                 <option key={v}>{v}</option>
               ))}
             </select>
@@ -237,7 +293,7 @@ export function SampleLibrary({
       )}
       {err && <p role="alert">{err}</p>}
       <button className="wide primary" disabled={busy} onClick={register}>
-        {busy ? '사진 준비 중' : '등록하고 적용'}
+        {busy ? '처리 중' : '등록하고 적용'}
       </button>
     </details>
   )

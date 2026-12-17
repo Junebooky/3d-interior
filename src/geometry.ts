@@ -1089,6 +1089,29 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       add(0, 0, 0.48, 1, 1, 0.1, C, 0.04)
       add(0, -0.445, 0.56, 1, 0.11, 0.44, dark, 0.046)
       break
+    case 'frameDesk': {
+      // Thin laminated board, two end frames, levelers and crossed rear braces.
+      const top = Math.min(0.012 / h, 0.08)
+      const post = Math.min(0.025, w * 0.08, d * 0.1, h * 0.1)
+      const pw = post / w, pd = post / d, ph = post / h
+      const steel = { metalness: 0.32, roughness: 0.36 }
+      const foot = Math.min(0.008/h,0.03)
+      add(0,0,1-top,1,1,top,C,0.0015)
+      for (const side of [-1,1]) {
+        const x=side*(0.49-pw/2)
+        for (const end of [-1,1]) {
+          const y=end*(0.48-pd/2)
+          add(x,y,foot,pw,pd,1-top-foot,C,0.002,false,steel)
+          add(x,y,0,pw*0.9,pd*0.9,foot,'#484949',0.001,true)
+        }
+        for(const z of [foot+0.025,1-top-ph])add(x,0,z,pw,0.96-2*pd,ph,C,0.002,false,steel)
+        add(0,side*(0.48-pd/2),1-top-ph,0.98-2*pw,pd,ph,C,0.002,false,steel)
+        const run=(0.98-pw)*w, rise=0.63*h
+        const brace=add(0,-0.48+pd*(1.1+side*0.08),0.52-ph*0.22,Math.hypot(run,rise)/w,pd*0.14,ph*0.44,C,0.001,false,steel)
+        brace.rotation.z=side*Math.atan2(rise,run)
+      }
+      break
+    }
     case 'desk':
     case 'table':
     case 'dining':

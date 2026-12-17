@@ -15,3 +15,13 @@ class Metadata(unittest.TestCase):
         with patch('socket.getaddrinfo',return_value=[(None,None,None,None,('127.0.0.1',443))]):
             with self.assertRaises(ValueError):
                 public_address('www.example.com')
+
+    def test_table(self):
+        page = Listing()
+        page.feed('<table><tr><th>품명</th><td>책상</td></tr><tr><th>크기</th><td>120 x 60 x 74 cm</td></tr></table>')
+        self.assertEqual(page.result()['name'],'책상')
+        self.assertIn('120 x 60 x 74 cm',page.result()['text'])
+        denied = Listing()
+        denied.feed('<title>Access Denied</title>')
+        with self.assertRaises(ValueError):
+            denied.result()

@@ -66,19 +66,33 @@ class Listing(HTMLParser):
     def __init__(self):
         super().__init__()
         self.meta, self.products, self.tag = {}, [], ''
+        self.rows, self.cells, self.cell = [], [], None
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == 'tr':
+            self.cells = []
+        if tag in ('th','td'):
+            self.cell = []
         if tag == 'meta':
             self.meta[attrs.get('property') or attrs.get('name')] = attrs.get('content') or ''
         if tag == 'title' or (tag == 'script' and attrs.get('type') == 'application/ld+json'):
             self.tag = tag
 
     def handle_endtag(self, tag):
+        if tag in ('th','td') and self.cell is not None:
+            self.cells.append(' '.join(self.cell).strip()[:200])
+            self.cell = None
+        if tag == 'tr':
+            for key, value in zip(self.cells[::2], self.cells[1::2]):
+                if re.fullmatch(r'제품명|품명|품번|모델명|제품 코드|가로|세로|높이|폭|너비|깊이|사이즈|크기|규격|제품 크기|제품 규격|색상|재질|소재|브랜드',key):
+                    self.rows.append((key,value))
         if tag == self.tag:
             self.tag = ''
 
     def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
         if self.tag == 'title':
             self.meta['title'] = data
         if self.tag == 'script':
@@ -92,19 +106,34 @@ class Listing(HTMLParser):
             for child in node:
                 self.collect(child)
         if isinstance(node, dict):
-            if str(node.get('@type', '')).split('/')[-1] == 'Product':
+            types = node.get('@type', [])
+            if not isinstance(types, list):
+                types = [types]
+            if any(str(t).split('/')[-1] == 'Product' for t in types):
                 self.products.append(node)
             if '@graph' in node:
                 self.collect(node['@graph'])
 
     def result(self):
         p = self.products[0] if len(self.products) == 1 else {}
-        title = p.get('name') or self.meta.get('og:title') or self.meta.get('title')
+        fields = {}
+        if len(self.products) <= 1:
+            for k, v in self.rows:
+                if v and not re.search('상세.*참조|상세.*참고|상세.*확인', v):
+                    fields.setdefault(k, set()).add(v)
+        unique = {k:next(iter(v)) for k,v in fields.items() if len(v)==1}
+        title = p.get('name') or unique.get('제품명') or unique.get('품명') or self.meta.get('og:title') or self.meta.get('title')
         if not isinstance(title, str) or not title.strip():
             raise ValueError()
-        brand = p.get('brand', '')
+        brand = p.get('brand') or unique.get('브랜드', '')
+        if re.search('access denied|captcha|robot check|just a moment|접근이 제한',title,re.I):
+            raise ValueError()
+        details = [k+': '+v for k,v in unique.items() if k not in ('품명','제품명')]
+        if p.get('color'):
+            details.append('색상: '+str(p['color']))
         return dict(name=title.strip()[:180], brand=brand.get('name') if isinstance(brand, dict) else brand,
-                    material=p.get('material'), w=mm(p.get('width')), d=mm(p.get('depth')), h=mm(p.get('height')),
+                    sku=p.get('sku') or unique.get('품번') or unique.get('제품 코드') or unique.get('모델명'),
+                    text='\n'.join(details), material=p.get('material') or unique.get('재질') or unique.get('소재'), w=mm(p.get('width')), d=mm(p.get('depth')), h=mm(p.get('height')),
                     description=str(p.get('description') or self.meta.get('og:description', ''))[:800])
 
 

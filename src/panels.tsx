@@ -141,6 +141,7 @@ const iconMap: Record<Kind, typeof Box> = {
   fridge: Refrigerator,
   dining: Table2,
   chair: Armchair,
+  frameDesk: PanelsTopLeft,
   desk: PanelsTopLeft,
   tv: Monitor,
   tvstand: Tv,
@@ -187,6 +188,7 @@ const categoryByKind: Record<Kind, FurnitureCategory> = {
   chair: '테이블·의자',
   table: '테이블·의자',
   homeLiftTable: '테이블·의자',
+  frameDesk: '책상·모니터',
   desk: '책상·모니터',
   homeGamingDesk: '책상·모니터',
   homeGamingMonitor: '책상·모니터',
@@ -214,7 +216,7 @@ const categoryByKind: Record<Kind, FurnitureCategory> = {
   custom: '직접 만들기',
 }
 
-export function Library({ add,assets,save,place }: { add: (k: Kind) => void;assets:Asset[];save:(a:Asset[])=>void;place:(a:Asset)=>void }) {
+export function Library({ add,assets,save,place }: { add: (k: Kind) => void;assets:Asset[];save:(a:Asset[])=>void;place:(a:Asset,register?:boolean)=>void }) {
   const [query, search] = useState('')
   const [category, setCategory] = useState<FurnitureCategory | ''>('')
   const needle = query.trim().toLocaleLowerCase('ko-KR')

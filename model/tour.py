@@ -920,37 +920,7 @@ def build_living_architectural_details():
         box('living.tray_lip_s', lx, ly + ld * 0.5 - rim, ceil_h - drop, lw - rim * 2, 0.018, 0.016, cove_m, 0.002)
 
 
-        # 4) Kitchen glossy porcelain backsplash tile courses behind north & east counters (z = 0.88..1.52m)
-    cn = next((b for b in house['builtIns'] if b['id'] == 'counter-n' and not b.get('hidden')), None)
-    ce = next((b for b in house['builtIns'] if b['id'] == 'counter-e' and not b.get('hidden')), None)
-    splash_grout = material('#d6d2ca', 'tile', 0.72)
-    splash_tile = material('#f4f2ec', 'tile', 0.14)
-    if cn:
-        # North wall interior face is y = 0.090m; skip kitchen north window opening (x = 4.91..5.89m)
-        x_lo = (cn['x'] - cn['w'] * 0.5) / 1000.0 + 0.01
-        x_hi = (cn['x'] + cn['w'] * 0.5) / 1000.0 - 0.01
-        for seg_a, seg_b in ((x_lo, 4.89), (5.91, x_hi)):
-            if seg_b - seg_a > 0.08:
-                box('kitchen.splash_n.grout', (seg_a + seg_b) * 0.5, 0.092, 0.88, seg_b - seg_a, 0.003, 0.62, splash_grout)
-                for ri, zb in enumerate((0.882, 1.192)):
-                    u = seg_a
-                    while u < seg_b - 0.01:
-                        u1 = min(u + 0.596, seg_b)
-                        if u1 - u > 0.02:
-                            box('kitchen.splash_n.tile', (u + u1) * 0.5, 0.094, zb, u1 - u - 0.002, 0.003, 0.306, splash_tile, 0.0008)
-                        u += 0.599
-    if ce:
-        # East kitchen wall interior face is x = 3.490m
-        y_lo = max(0.095, (ce['y'] - ce['d'] * 0.5) / 1000.0 + 0.01)
-        y_hi = (ce['y'] + ce['d'] * 0.5) / 1000.0 + 0.58
-        box('kitchen.splash_e.grout', 3.492, (y_lo + y_hi) * 0.5, 0.88, 0.003, y_hi - y_lo, 0.62, splash_grout)
-        for ri, zb in enumerate((0.882, 1.192)):
-            v = y_lo
-            while v < y_hi - 0.01:
-                v1 = min(v + 0.596, y_hi)
-                if v1 - v > 0.02:
-                    box('kitchen.splash_e.tile', 3.494, (v + v1) * 0.5, zb, 0.003, v1 - v - 0.002, 0.306, splash_tile, 0.0008)
-                v += 0.599
+    # Kitchen uses the architectural wall finish directly, including the window returns.
 
 
 build_living_architectural_details()
