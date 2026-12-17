@@ -1,0 +1,87 @@
+/* Outside the scrollable .body, so all categories remain reachable at any scroll depth. */
+.finish-navigation {
+  flex: none;
+  padding: 10px 14px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.finish-categories {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 6px;
+}
+.finish-categories button {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 50px;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 2px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--muted);
+  white-space: normal;
+}
+.finish-categories button svg { width: 19px; height: 19px; }
+.finish-categories button[aria-pressed="true"] {
+  background: #f3f7ff;
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.finish-navigation button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.finish-bath-categories {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  margin-top: 9px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.finish-bath-categories button {
+  min-width: 0;
+  padding: 6px 2px;
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 7px;
+}
+.finish-bath-categories button[aria-pressed="true"] {
+  color: var(--blue);
+  background: white;
+  box-shadow: 0 1px 3px #25314412;
+}
+.finish-body { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
+.finish-category-panel[hidden] { display: none !important; }
+.finish-bath-panel { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.finish-category-panel .finish-sheet { margin: 0; }
+.finish-category-panel .finish-sheet > h3 { margin-bottom: 12px; }
+.finish-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 20px 8px;
+  margin: 12px 0;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--soft);
+  text-align: center;
+  font-size: 12px;
+}
+.finish-empty svg { width: 24px; height: 24px; }
+@media(max-width:760px) {
+  .finish-navigation { padding: 5px 12px; }
+  .finish-categories { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+  .finish-categories button { flex-direction: row; gap: 4px; min-height: 32px; padding: 4px 2px; font-size: 10px; }
+  .finish-categories button svg { width: 15px; height: 15px; }
+  .finish-bath-categories { margin-top: 5px; }
+  .finish-bath-categories button { min-height: 26px; padding: 4px 2px; }
+  .finish-body { padding-top: 12px; }
+}
+@media(prefers-reduced-motion:reduce) { .finish-navigation button { transition: none; } }
