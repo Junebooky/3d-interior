@@ -4,6 +4,7 @@ import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
 import { combinations, unify } from './finishes.ts'
 import { SpaceStudio, type SpaceTab } from './SpaceStudio.tsx'
+import { WalkNavigationMap } from './NavigationMap.tsx'
 import {assetKey,axes,instantiate,type Asset} from './assets.ts'
 import { PhotoTour } from './PhotoTour.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
@@ -741,13 +742,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
         <PhotoTour
           project={project}
           close={() => setPhotos(false)}
-          live={async (id, headset) => {
+          live={async (id, headset, station) => {
             setPhotos(false)
             if (!vrMode) toggleVrMode(true)
             const v = view.current
             if (!v) return
             v.sync({ ...info, mode: 'walk', cut: 0, lid: true })
-            v.reset(id)
+            if(!(station?v.focusStation(id,station):v.focusRoom(id)))toast('이 공간으로 이동할 수 없어요.')
             if (headset) {
               const res = await v.enterVR()
               if (!res.ok && res.reason) toast(res.reason)
@@ -953,6 +954,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <Focus />
           </button>
         </div>
+        {mode==='walk'&&!renderError&&!(tool==='space'&&spaceTab==='browse')&&<WalkNavigationMap house={house} items={items} view={view}
+          onSelect={id=>{if(!view.current?.focusRoom(id))toast('이 공간으로 이동할 수 없어요.')}}/>}
         {mode === 'walk' && vrMode && (
           <div className="vr-bar glass">
             <div className="vr-rooms">
@@ -969,7 +972,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   key={id}
                   type="button"
                   onClick={() => {
-                    if (!view.current?.reset(id)) toast('이 공간으로 이동할 수 없어요.')
+                    if (!view.current?.focusRoom(id)) toast('이 공간으로 이동할 수 없어요.')
                   }}
                 >
                   {label}

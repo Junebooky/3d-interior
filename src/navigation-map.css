@@ -1,0 +1,25 @@
+.navigation-map { position:absolute; z-index:3; width:clamp(188px,21vw,270px); padding:7px; background:#ffffffed; border:1px solid #dce3eb; color:#253144; border-radius:14px; box-shadow:0 6px 25px #1c30451c; backdrop-filter:blur(16px); }
+.walk-navigation-map { top:120px; right:24px; }
+.photo-navigation-map { top:calc(var(--edge) + 62px); right:var(--edge); }
+.navigation-map.folded { width:auto; max-width:180px; }
+.navigation-map .navigation-map-toggle { display:flex; align-items:center; justify-content:flex-start; gap:7px; width:100%; padding:6px; color:#253144; background:transparent; font-size:12px; border-radius:8px; text-align:left; white-space:normal; }
+.navigation-map-toggle span { flex:1; display:grid; gap:2px; min-width:0; }
+.navigation-map-toggle b { font-size:12px; }
+.navigation-map-toggle small { color:#6c7b8b; font-size:10px; }
+.navigation-map-toggle svg { width:17px; height:17px; color:#53697d; }
+.navigation-map-toggle svg:last-child { width:13px; height:13px; }
+.navigation-map .space-map { width:100%; max-height:min(23vh,210px); margin:3px 0; touch-action:manipulation; }
+.navigation-map-footer { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+.navigation-map-footer small { font-size:10px; line-height:1.3; overflow-wrap:anywhere; }
+.navigation-map-zoom { display:flex; flex:none; gap:2px; }
+.navigation-map .navigation-map-zoom button { color:#42566a; padding:5px; border-radius:6px; background:transparent; }
+.navigation-map .navigation-map-zoom button:hover,.navigation-map .navigation-map-toggle:hover { background:#e9eef4; }
+.navigation-map .navigation-map-zoom svg { width:14px; height:14px; }
+.navigation-map button:focus-visible { outline:2px solid #245ee3; outline-offset:2px; }
+@media(max-width:1060px) { .walk-navigation-map { right:12px; } }
+@media(max-width:760px) { .walk-navigation-map { top:114px; right:8px; } .navigation-map:not(.folded) { width:min(200px,55vw); } .navigation-map .space-map { max-height:20vh; } }
+@media(max-height:490px) { .walk-navigation-map { top:6px; right:8px; } .stage:has(.walk-navigation-map) .residentsPill { top:50px; } .photo-navigation-map { top:calc(var(--edge) + 54px); } .navigation-map .space-map { max-height:28vh; } }
+
+.map-station[role=button] {cursor:pointer;}
+.map-station[role=button]:hover circle:last-child,.map-station[role=button]:focus-visible circle:last-child {fill:#245ee3;stroke:#fff;stroke-width:65;}
+.map-station[role=button]:focus-visible {outline:none;}
