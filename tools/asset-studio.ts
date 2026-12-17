@@ -1,12 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { build, defaults } from '../src/architecture.ts'
-import { fixtureParts } from '../src/fixtures.ts'
-import { defaultBath, style } from '../src/project.ts'
-import type { Fixtures } from '../src/fixture-options.ts'
 import { studioSpecs, validStudioEntry, type StudioEntry } from '../src/asset-studio.ts'
-import { digest, readManifest, studioRoot, studioSource, validFiles } from './studio-cache.ts'
+import { digest, readManifest, studioRoot, studioSource, validFiles, studioInput } from './studio-cache.ts'
 
 const args=process.argv.slice(2)
 const only=args.indexOf('--only')
@@ -16,7 +12,7 @@ const specs=studioSpecs.filter(s=>s.render&&selected.includes(s.id))
 if(specs.length!==new Set(selected).size||!specs.length)throw Error('Unknown or icon-only asset ID')
 const source=studioSource(), manifest=readManifest(source)
 if(args.includes('--check')){
-  const missing=specs.filter(s=>!validStudioEntry(manifest.entries[s.id],s.id)||!validFiles(manifest.entries[s.id]))
+  const missing=specs.filter(s=>!validStudioEntry(manifest.entries[s.id],s.id)||manifest.entries[s.id].inputSha!==studioInput(s).inputSha||!validFiles(manifest.entries[s.id]))
   console.log('Verified '+(specs.length-missing.length)+' / '+specs.length)
   if(missing.length){console.error('Missing/stale: '+missing.map(s=>s.id).join(', '));process.exitCode=1}
 }else{
@@ -31,11 +27,8 @@ if(args.includes('--check')){
   try{
     const current=readManifest(source)
     for(const spec of specs){
-      const house=build(defaults,{},false)
-      const fixtures:Fixtures=spec.kind==='hardware'?{}:{[spec.kind]:spec.variant} as Fixtures
-      const bath={...defaultBath(),hardware:spec.hardware,fixtures,mirrorLed:false}
-      const shell={...house,parts:fixtureParts(house,fixtures),style:{...style(),bath}}
-      const fingerprint=digest(JSON.stringify({source,engine,pillow,resolution,spec,shell}))
+      const {shell,inputSha}=studioInput(spec)
+      const fingerprint=digest(JSON.stringify({source,engine,pillow,resolution,inputSha}))
       const old=current.entries[spec.id]
       if(old?.fingerprint===fingerprint&&validFiles(old)){console.log('Cached '+spec.id);continue}
       const work=mkdtempSync(join(studioRoot,'work-'))
@@ -49,7 +42,7 @@ if(args.includes('--check')){
         execFileSync(python,['-c','from PIL import Image; import sys; im=Image.open(sys.argv[1]); assert im.size==(int(sys.argv[3]),)*2; im.convert("RGB").save(sys.argv[2], "WEBP", quality=88, method=6)',join(work,'thumbnail.png'),join(work,'thumbnail.webp'),String(resolution)])
         const audit=JSON.parse(readFileSync(join(work,'audit.json'),'utf8'))
         if(audit.id!==spec.id||audit.resolution!==resolution)throw Error('Render audit mismatch')
-        const entry:StudioEntry={id:spec.id,fingerprint,resolution,imageSha:digest(readFileSync(join(work,'thumbnail.webp'))),modelSha:digest(readFileSync(join(work,'detail.glb'))),boundsMm:audit.boundsMm,meshes:audit.meshes}
+        const entry:StudioEntry={id:spec.id,fingerprint,inputSha,resolution,imageSha:digest(readFileSync(join(work,'thumbnail.webp'))),modelSha:digest(readFileSync(join(work,'detail.glb'))),boundsMm:audit.boundsMm,meshes:audit.meshes}
         if(!validStudioEntry(entry,spec.id))throw Error('Invalid render audit')
         const dir=join(studioRoot,fingerprint)
         // A completed immutable generation can be reused; invalid output is replaced only under the lock.
