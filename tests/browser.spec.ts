@@ -743,7 +743,7 @@ test('linked bathroom finishes persist and export a contractor sheet', async ({ 
   await p.getByRole('button', { name: '300×600', exact: true }).last().click()
   await button(p, '부부 욕실 보기').click()
   await frame(p)
-  const sheet = p.locator('.finish-sheet')
+  const sheet = p.locator('.finish-sheet:not(.samples)')
   await sheet.locator('summary').click()
   await expect(sheet).toContainText('600x1200')
   await expect(sheet).toContainText('300x600')
@@ -765,4 +765,59 @@ test('linked bathroom finishes persist and export a contractor sheet', async ({ 
   await expect(p.locator('.finish-print')).toContainText('부부 욕실')
   await expect(p.locator('.finish-print')).toContainText('공용 욕실')
   await expect(p.locator('.viewport')).toBeHidden()
+})
+
+test('material photo catalog applies to both baths, survives reload and clears stale codes', async ({
+  page: p,
+}) => {
+  await p.goto('/')
+  await ready(p)
+  await button(p, '마감').click()
+  const lib = p.locator('.samples')
+  await lib.locator('summary').click()
+  await lib.getByLabel('자재 이름').fill('Stone A')
+  await lib.getByLabel('제품 코드').fill('S123')
+  await lib.getByLabel('제품 링크').fill('https://example.com/stone')
+  await lib.getByLabel('자재 단가 (원/㎡)').fill('18000')
+  const png = await p.evaluate(() => {
+    const c = document.createElement('canvas'),
+      ctx = c.getContext('2d')!
+    ctx.fillStyle = '#56999a'
+    ctx.fillRect(0, 0, 300, 150)
+    return c.toDataURL().split(',')[1]
+  })
+  await lib
+    .getByLabel('자재 사진')
+    .setInputFiles({ name: 'stone.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await expect(lib.getByAltText('자재 미리보기')).toBeVisible()
+  await button(p, '등록하고 적용').click()
+  await expect(lib).toContainText('적용 중')
+  await expect(p.locator('.status')).toHaveText('저장됨')
+  await p.reload()
+  await ready(p)
+  await button(p, '마감').click()
+  const sheet = p.locator('.finish-sheet:not(.samples)')
+  await sheet.locator('summary').click()
+  await expect(sheet).toContainText('Stone A · S123')
+  await expect(sheet).toContainText('https://example.com/stone')
+  await expect(sheet.getByLabel('벽 타일 단가 (원/㎡)')).toHaveValue('18000')
+  await expect(p.locator('.finish-print img')).toHaveCount(1)
+  await button(p, '매트 블랙').click()
+  await button(p, '4000 K').click()
+  await button(p, '150 mm').click()
+  await expect(sheet).toContainText('4000 K')
+  await expect(sheet).toContainText('선반 깊이 150 mm')
+  await expect(sheet).toContainText('S123')
+  await button(p, '웜 스톤').click()
+  await expect(sheet).not.toContainText('S123')
+  await expect(sheet.getByLabel('벽 타일 단가 (원/㎡)')).toHaveValue('')
+  await lib.locator('summary').click()
+  await lib.getByRole('button', { name: /Stone A/ }).click()
+  await expect(sheet).toContainText('S123')
+
+  await lib.getByRole('button', { name: '복사' }).click()
+  await lib.getByRole('button', { name: '욕실 바닥', exact: true }).click()
+  await button(p, '등록하고 적용').click()
+  await expect(p.locator('.finish-print img')).toHaveCount(2)
+  await expect(sheet.getByLabel('바닥 타일 단가 (원/㎡)')).toHaveValue('18000')
 })

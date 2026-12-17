@@ -1,3 +1,5 @@
+import { SampleLibrary } from './SampleLibrary.tsx'
+import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
 import { combinations, unify } from './finishes.ts'
 import {PlanStudio} from './PlanStudio.tsx'
@@ -264,8 +266,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
   function revise(l: Partial<Layout>, base = project) {
     return { ...base, layouts: base.layouts.map((r, i) => (i === base.active ? { ...r, ...l } : r)) }
   }
-  function change(v: Partial<Style>) {
-    commit(revise({ style: { ...st, ...v } }))
+  function change(v: Partial<Style>, reset: Target[] = []) {
+    commit(revise(manualFinish(layout, v, reset)))
   }
   function edit(v: Partial<Item>, id = selected) {
     const original=items.find(i=>i.id===id)
@@ -1290,7 +1292,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
             )}
             {tool === 'style' && (() => {
               const bath: BathStyle = st.bath ?? defaultBath()
-              const updateBath = (patch: Partial<BathStyle>) => change({ bath: { ...bath, ...patch } })
+              const updateBath = (patch: Partial<BathStyle>) => {
+                const reset = (['wall','floor'] as const).filter(k=>Object.keys(patch).some(key=>key.startsWith(k)))
+                change({ bath: { ...bath, ...patch } },reset)
+              }
               const sf = surface ? st.surfaces?.[surface] : undefined
               const updateSurface = (patch: Record<string, unknown>) => {
                 if (!surface) return
@@ -1303,7 +1308,15 @@ function App({ start, problem }: { start: Project; problem: string }) {
               }
               return (
                 <>
-                  <FinishSheet house={house} layout={layout} save={brief=>commit(revise({brief}))}
+                  <SampleLibrary project={project} read={readImageDataUrl}
+                    apply={(v,add)=>{
+                      const next=revise(installSample(layout,house,v,defaultBath()))
+                      if(add) next.samples=[v,...(project.samples??[])]
+                      commit(next)
+                      toast(v.target==='paper'?'일반 벽에 적용했어요.':'두 욕실에 함께 적용했어요.')
+                    }}
+                    remove={id=>commit({...project,samples:project.samples?.filter(v=>v.id!==id)})}/>
+                  <FinishSheet samples={project.samples} house={house} layout={layout} save={brief=>commit(revise({brief}))}
                     labels={[...wallpaperLabels,['custom','직접 등록'],...tileLabels,...hardwareLabels,...partitionLabels]} />
                   <h3>추천 스타일</h3>
                   <div className="columns two">
@@ -1311,7 +1324,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       <button
                         key={name}
                         className="sample"
-                        onClick={() => change({ ...style(i), overrides: st.overrides })}
+                        onClick={() => change({ ...style(i), overrides: st.overrides, wallFinish: 'silk', wallImage: undefined })}
                       >
                         <span
                           style={{ background: 'linear-gradient(130deg,' + c1 + ' 50%,' + c2 + ' 50%)' }}
@@ -1349,7 +1362,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                           key={id}
                           type="button"
                           className={(st.wallFinish ?? 'silk') === id ? 'on' : ''}
-                          onClick={() => change({ wallFinish: id })}
+                          onClick={() => change({ wallFinish: id, wallImage: undefined })}
                         >
                           {label}
                         </button>
@@ -1526,6 +1539,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         onChange={(e) => updateBath({ mirrorLed: e.target.checked })}
                       />
                     </label>
+                    {bath.mirrorLed && <div className="chip-grid">
+                      {([3000,4000,6000] as const).map(v=><button key={v}
+                        className={(bath.ledKelvin??3000)===v?'on':''}
+                        onClick={()=>updateBath({ledKelvin:v})}>{v} K</button>)}
+                    </div>}
+                    <p>거울 아래 선반 · 깊이</p>
+                    <div className="chip-grid">
+                      {([0,100,150] as const).map(v=><button key={v}
+                        className={(bath.shelfDepth??0)===v?'on':''}
+                        onClick={()=>updateBath({shelfDepth:v})}>{v?v+' mm':'선반 없음'}</button>)}
+                    </div>
                   </section>
                   <section>
                     <h3>부분 마감 (클릭 선택)</h3>
@@ -1816,6 +1840,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     욕실 벽 {tileLabels.find(([id])=>id===b.wallTile)?.[1]} {b.wallTileSize} {b.wallColor} ·
                     바닥 {tileLabels.find(([id])=>id===b.floorTile)?.[1]} {b.floorTileSize} {b.floorColor}
                   </p>
+                  {l.assigned && <p>{[l.brief?.paper,l.brief?.wall,l.brief?.floor].filter(Boolean).join(' / ')}</p>}
                   <img src={src} alt={l.name} />
                   <button className="primary" onClick={() => switchTo(n)}>
                     <Eye />이 시안 열기

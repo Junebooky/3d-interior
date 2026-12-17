@@ -187,7 +187,7 @@ export function shell(
       palette[p.mat as keyof typeof palette]
     const isBathFixture = !!p.owner && /^(main|en)-/.test(p.owner)
     let mat: T.Material | T.Material[] = material(track ? '#abcfe1' : color, p.mat, isBathFixture)
-    if (!floor && photoreal && p.role === 'wall' && p.mat === 'wall') {
+    if (!floor && (photoreal || s.wallFinish === 'custom') && p.role === 'wall' && p.mat === 'wall') {
       const spanW = Math.max(p.w, p.d)
       const qx = Math.max(0.5, Math.round((spanW / 1000) * 2) / 2)
       const qy = Math.max(0.5, Math.round((height / 1000) * 2) / 2)
@@ -220,14 +220,14 @@ export function shell(
         mat = cache.get(mKey)!
       } else {
         const wpPattern = sf?.wallpaper ?? s.wallFinish ?? 'silk'
-        const customImg = sf?.image ?? s.wallImage
-        const mKey = `wp:${wpPattern}:${color}:${qx}:${qy}:${customImg ? customImg.length : 0}`
+        const customImg = sf?.wallpaper ? sf.image : s.wallImage
+        const mKey = `wp:${wpPattern}:${color}:${qx}:${qy}:${customImg ? p.id : ''}`
         if (!cache.has(mKey)) {
           const wp = createWallpaperPBR(
             wpPattern,
             color,
-            qx * 1000,
-            qy * 1000,
+            customImg ? spanW : qx * 1000,
+            customImg ? height : qy * 1000,
             customImg,
             onTextureReady,
           )
@@ -262,6 +262,8 @@ export function shell(
           r.w,
           r.d,
           rsf?.gloss ?? 0.22,
+          wet ? bath.floorImage : undefined,
+          onTextureReady,
         )
         face = new T.MeshStandardMaterial({
           map: tl.map,
@@ -302,7 +304,7 @@ export function shell(
   }
   return group
 }
-export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, lid: boolean) {
+export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, lid: boolean, onTextureReady?: () => void) {
   const group = new T.Group()
   if (mode === '2D') return group
   const bath = s.bath ?? defaultBath()
@@ -322,6 +324,8 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
       wMm,
       hMm,
       0.34,
+      bath.wallImage,
+      onTextureReady,
     )
     return new T.MeshStandardMaterial({
       map: tl.map,
@@ -418,10 +422,19 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
       )
       mirror.position.z = cabD / 2 + 0.006
       cab.add(mirror)
+      if (bath.shelfDepth) {
+        const depth=bath.shelfDepth / 1000
+        const shelf=new T.Mesh(new T.BoxGeometry(cabW,0.018,depth),
+          new T.MeshStandardMaterial({color:hardwareColors[bath.hardware],roughness:0.32,metalness:0.55}))
+        shelf.position.set(0,-cabH / 2 - 0.09,(depth - cabD) / 2)
+        shelf.castShadow=true
+        cab.add(shelf)
+      }
       if (bath.mirrorLed) {
+        const tint = bath.ledKelvin===6000 ? '#ebf4ff' : bath.ledKelvin===4000 ? '#fff1dc' : '#ffd79b'
         const ledMat = new T.MeshStandardMaterial({
-          color: '#fff3d6',
-          emissive: new T.Color('#ffd08a'),
+          color: tint,
+          emissive: new T.Color(tint),
           emissiveIntensity: 2.1,
           roughness: 0.2,
         })
@@ -430,7 +443,7 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
           strip.position.set(0, ly, cabD * 0.35)
           cab.add(strip)
         }
-        const ledLight = new T.PointLight(0xffd79b, photoreal ? 1.5 : 0.7, 2.8, 1.5)
+        const ledLight = new T.PointLight(tint, photoreal ? 1.5 : 0.7, 2.8, 1.5)
         ledLight.position.set(0, 0, cabD / 2 + 0.18)
         cab.add(ledLight)
       }

@@ -1,3 +1,4 @@
+import {validSample,validPhoto,targets,type Sample,type Target} from './samples.ts'
 import {validateAsset,validSources,assetKey,type Asset,type Sources} from './assets.ts'
 import {
   defaults,
@@ -100,6 +101,8 @@ export type SurfaceFinish = {
   image?: string
 }
 export type BathStyle = {
+  wallImage?: string
+  floorImage?: string
   wallColor: string
   wallTile: TilePattern
   wallTileSize: TileSize
@@ -109,6 +112,8 @@ export type BathStyle = {
   groutColor: string
   groutWidth: number
   hardware: HardwareFinish
+  ledKelvin?: 3000 | 4000 | 6000
+  shelfDepth?: 0 | 100 | 150
   mirrorLed: boolean
   partition: BathPartition
 }
@@ -217,6 +222,7 @@ export function create(kind: Kind): Item {
 export const briefKeys = ['wall','floor','paper','note','wallRate','floorRate','extra'] as const
 export type Brief = Partial<Record<typeof briefKeys[number],string>>
 export type Layout = {
+  assigned?: Partial<Record<Target,string>>
   brief?: Brief
   id?: string
   name: string
@@ -225,6 +231,7 @@ export type Layout = {
   builtIns?: Record<string, BuiltInEdit>
 }
 export type Project = {
+  samples?: Sample[]
   assets?:Asset[]
   version: 1
   planRevision?: string
@@ -336,10 +343,18 @@ export function parse(input: string): Project {
   p.config = migrateConfig(p.config, p.planRevision)
   p.planRevision = p.planRevision || '56A-3'
   build(p.config, p.doorWidths)
+  if (p.samples !== undefined) {
+    check(Array.isArray(p.samples) && p.samples.length <= 100 && p.samples.every(validSample))
+    check(new Set(p.samples.map(v=>v.id)).size===p.samples.length)
+  }
   const layoutIds = new Set<string>()
   for (const l of p.layouts) {
     if (typeof l.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(l.id) || layoutIds.has(l.id)) l.id = uid()
     layoutIds.add(l.id)
+    if(l.assigned !== undefined){
+      check(!!l.assigned && typeof l.assigned==='object' && !Array.isArray(l.assigned))
+      for(const [k,id] of Object.entries(l.assigned)) check(targets.some(t=>t===k) && !!p.samples?.some(v=>v.target===k && v.id===id))
+    }
     if (l.brief !== undefined) {
       check(l.brief !== null && typeof l.brief === 'object' && !Array.isArray(l.brief))
       for (const [key, value] of Object.entries(l.brief)) {
@@ -378,6 +393,8 @@ export function parse(input: string): Project {
       const b = s.bath
       check(b !== null && typeof b === 'object' && !Array.isArray(b))
       check(
+        (b.wallImage===undefined || validPhoto(b.wallImage)) &&
+        (b.floorImage===undefined || validPhoto(b.floorImage)) &&
         color(b.wallColor) &&
           tileSet.has(b.wallTile) &&
           sizeSet.has(b.wallTileSize) &&
@@ -387,6 +404,8 @@ export function parse(input: string): Project {
           color(b.groutColor) &&
           num(b.groutWidth, 0.5, 8) &&
           hwSet.has(b.hardware) &&
+          (b.ledKelvin === undefined || [3000,4000,6000].includes(b.ledKelvin)) &&
+          (b.shelfDepth === undefined || [0,100,150].includes(b.shelfDepth)) &&
           typeof b.mirrorLed === 'boolean' &&
           partSet.has(b.partition),
       )

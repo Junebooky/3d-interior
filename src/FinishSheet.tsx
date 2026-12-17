@@ -1,3 +1,4 @@
+import { type Sample, targets, targetNames } from './samples.ts'
 import { createPortal } from 'react-dom'
 import type { House } from './architecture.ts'
 import { defaultBath, type Layout, type Brief } from './project.ts'
@@ -14,11 +15,13 @@ const fields: [keyof Brief, string][] = [
   ['note', '시공 요청 · 확인 사항'],
 ]
 export function FinishSheet({
+  samples = [],
   house,
   layout,
   save,
   labels,
 }: {
+  samples?: Sample[]
   house: House
   layout: Layout
   save: (v: Brief) => void
@@ -29,18 +32,21 @@ export function FinishSheet({
   const name = (k: string) => labels.find(([id]) => id === k)?.[1] ?? k
   const rooms = quantities(house)
   const extra = b.extra || '10'
+  const selected = samples.filter((v) => layout.assigned?.[v.target] === v.id)
   const rows = [
     ['시안', layout.name],
     ['기본 벽지', name(s.wallFinish ?? 'silk'), s.wall, b.paper || '품번 미정'],
     ['두 욕실 공통', '패턴', '모듈 (mm)', '색상', '제품명 · 품번'],
     ['벽', name(bath.wallTile), bath.wallTileSize, bath.wallColor, b.wall || '미정'],
     ['바닥', name(bath.floorTile), bath.floorTileSize, bath.floorColor, b.floor || '미정'],
+    ...selected.filter((v) => v.url).map((v) => [targetNames[v.target] + ' 링크', v.url]),
     ['줄눈', bath.groutWidth + ' mm', bath.groutColor],
     [
       '설비',
       name(bath.hardware),
       name(bath.partition),
-      '거울 LED ' + (bath.mirrorLed ? '켜짐' : '꺼짐'),
+      '거울 LED ' + (bath.mirrorLed ? (bath.ledKelvin ?? 3000) + ' K' : '꺼짐'),
+      bath.shelfDepth ? '선반 깊이 ' + bath.shelfDepth + ' mm' : '선반 없음',
     ],
     ['공간', '폭 × 깊이 (mm)', '높이 (mm)', '벽 (㎡)', '바닥 (㎡)'],
     ...rooms.map((r) => [
@@ -105,13 +111,14 @@ export function FinishSheet({
   return (
     <details className="finish-sheet">
       <summary>시공 상담표 · 자재비</summary>
-      <p>제품명과 단가는 직접 입력해요. 조합을 바꾼 뒤에는 품번도 확인해 주세요.</p>
+      <p>내 자재에서 적용한 제품명은 자동으로 채워져요. 단가는 이 시안에서 조정할 수 있어요.</p>
       {fields.map(([key, label]) => {
         const numeric = key === 'extra' || key.endsWith('Rate')
         return (
           <label key={key}>
             {label}
             <input
+              readOnly={targets.some((k) => key === k && layout.assigned?.[k])}
               type="text"
               inputMode={numeric ? 'numeric' : 'text'}
               maxLength={numeric ? (key === 'extra' ? 2 : 9) : 500}
@@ -133,6 +140,14 @@ export function FinishSheet({
       {createPortal(
         <article className="finish-print">
           <h1>인테리어 마감 상담표</h1>
+          {selected
+            .filter((v) => v.image)
+            .map((v) => (
+              <div className="sample-row" key={v.id}>
+                <img alt="" src={v.image} />
+                {targetNames[v.target]} · {v.name} {v.sku}
+              </div>
+            ))}
           {table}
           <p>{warning}</p>
         </article>,

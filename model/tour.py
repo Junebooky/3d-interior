@@ -1,4 +1,6 @@
 """Offline Cycles interior capture. Input from tour.ts. No editor geometry is written back."""
+import base64
+import tempfile
 import bpy
 import bmesh
 import json
@@ -593,7 +595,50 @@ def tile_grid(bath, face, width, height):
                 yield (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
 
 
+photo_mats = {}
+
+
+def swatch_material(source, label, pitch, roughness):
+    """Use embedded image data only. Never fetch a product URL from a project."""
+    key = (source, label, pitch)
+    if key in photo_mats:
+        return photo_mats[key]
+    header, encoded = source.split(',', 1)
+    suffix = {'data:image/jpeg;base64': '.jpg', 'data:image/png;base64': '.png',
+              'data:image/webp;base64': '.webp'}[header]
+    with tempfile.NamedTemporaryFile(suffix=suffix) as f:
+        f.write(base64.b64decode(encoded, validate=True))
+        f.flush()
+        image = bpy.data.images.load(f.name, check_existing=False)
+        image.pack()
+    image.name = 'sample-' + label
+    mat = bpy.data.materials.new('sample-' + label)
+    mat.use_nodes = True
+    nodes, connect = mat.node_tree.nodes, mat.node_tree.links.new
+    shader = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+    shader.inputs['Roughness'].default_value = roughness
+    uv = nodes.new('ShaderNodeTexCoord')
+    mapping = nodes.new('ShaderNodeMapping')
+    mapping.inputs['Scale'].default_value = (1 / pitch[0], 1 / pitch[1], 1)
+    mapping.inputs['Location'].default_value = (0.5, 0.5, 0)
+    texture = nodes.new('ShaderNodeTexImage')
+    texture.image = image
+    connect(uv.outputs['UV'], mapping.inputs['Vector'])
+    connect(mapping.outputs['Vector'], texture.inputs['Vector'])
+    connect(texture.outputs['Color'], shader.inputs['Base Color'])
+    photo_mats[key] = mat
+    return mat
+
+
+def tile_offset(bath, face):
+    return (0, 0) if bath.get(face + 'Image') else (random.random(), random.random())
+
+
 def tile_material(bath, face, color):
+    if bath.get(face + 'Image'):
+        gap = bath['groutWidth']
+        pitch = tuple((int(mm) - gap) / 1000 for mm in bath[face + 'TileSize'].split('x'))
+        return swatch_material(bath[face + 'Image'], face, pitch, 0.24 if face == 'wall' else 0.42)
     pattern = bath.get(face + 'Tile', 'porcelain')
     rough = {'marble': 0.16, 'subway': 0.20, 'terrazzo': 0.48}.get(pattern, 0.24 if face == 'wall' else 0.42)
     if pattern not in ('marble', 'terrazzo'):
@@ -689,7 +734,7 @@ def part(p):
         box(name + '.bed', x, y, -0.088, w, d, 0.087, material(grout_c, 'tile', 0.78))
         for u, v, tw, td in tile_grid(bath, 'floor', w, d):
             box(name + '.ftile', x - w / 2 + u, y - d / 2 + v, -0.0025, tw, td, 0.0025,
-                tile_material(bath, 'floor', c), 0.0004, 0, False, (random.random(), random.random()))
+                tile_material(bath, 'floor', c), 0.0004, 0, False, tile_offset(bath, 'floor'))
         return
 
     # 3. Sculpted door lever handles
@@ -714,7 +759,11 @@ def part(p):
         box(name + '.lever', x, y - d * 0.12, z + h * 0.84, 0.032, 0.072, 0.014, m_tap, 0.003)
         return
 
-    if k == 'glass':
+    paper = sf.get('image') if sf.get('wallpaper') else style.get('wallImage')
+    if (k == 'wall' and p['role'] == 'wall' and not sf.get('tile') and paper
+            and sf.get('wallpaper', style.get('wallFinish')) == 'custom'):
+        mat = swatch_material(paper, 'paper', (1.4, 1.4), 0.78)
+    elif k == 'glass':
         mat = material('#eef6ff', 'glass', 0.015, 0, 1)
     elif k in ['hardware', 'steel', 'metal']:
         mat = material(c, k, 0.18 if k != 'metal' else 0.30, 0.92 if k != 'metal' else 0.78)
@@ -967,7 +1016,7 @@ def build_bath_details():
             start = (cx - pw / 2) if horiz else (cy - pd / 2)
             for u, v, tw, th in tile_grid(bath, 'wall', span, ph):
                 tmat = tile_material(bath, 'wall', wall_col)
-                uv_off = (random.random(), random.random())
+                uv_off = tile_offset(bath, 'wall')
                 tx, ty = (start + u, cy) if horiz else (cx, start + u)
                 width, depth = (tw, pd + 0.002) if horiz else (pw + 0.002, tw)
                 box(f'{room_id}.wtile', tx, ty, zb + v - th / 2, width, depth, th, tmat, 0.0004, 0, False, uv_off)
@@ -1011,7 +1060,7 @@ def build_bath_details():
             bx, by = basin['x'] / 1000.0, basin['y'] / 1000.0
             dists = sorted([('w', abs(bx - x0m)), ('e', abs(bx - x1m)), ('n', abs(by - y0m)), ('s', abs(by - y1m))], key=lambda k: k[1])
             back = dists[0][0]
-            cab_w = max(0.62, (basin['w'] if back in ('n', 's') else basin['d']) * 1.25 / 1000.0)
+            cab_w = max(0.58, (basin['w'] if back in ('n', 's') else basin['d']) * 1.15 / 1000.0)
             cab_h = min(0.76, ceil_h - 1.16)
             cab_d = 0.14
             mz = 1.18
@@ -1041,8 +1090,15 @@ def build_bath_details():
                     0.001,
                     ang,
                 )
+            if bath.get('shelfDepth'):
+                depth = bath['shelfDepth'] / 1000
+                shift = (depth - cab_d) / 2
+                dx, dy = {'n': (0, shift), 's': (0, -shift), 'w': (shift, 0), 'e': (-shift, 0)}[back]
+                box(f'{room_id}.shelf', cx_m + dx, cy_m + dy, mz - 0.099,
+                    cab_w, depth, 0.018, hw_mat, 0.002, ang)
             if mirror_led:
-                led_mat = material('#ffebca', glow=3.6)
+                tint = {6000: '#ebf4ff', 4000: '#fff1dc'}.get(bath.get('ledKelvin'), '#ffd79b')
+                led_mat = material(tint, glow=3.6)
                 lo = cab_d * 0.35
                 lox, loy = {'n': (0, lo), 's': (0, -lo), 'w': (lo, 0), 'e': (-lo, 0)}[back]
                 for lz in (mz - 0.014, mz + cab_h + 0.002):

@@ -1,5 +1,5 @@
 import type { House } from './architecture.ts'
-import { defaultBath, type Style, type BathStyle } from './project.ts'
+import { defaultBath, type BathStyle } from './project.ts'
 export function bathBounds(h: House, r: House['rooms'][number]) {
   // Determine interior clear wall faces from adjacent structural walls
   const walls = h.parts.filter(
@@ -39,17 +39,7 @@ export function quantities(h: House) {
       }
     })
 }
-export function unify(h: House, s: Style): Partial<Style> {
-  const surfaces = { ...s.surfaces },
-    overrides = { ...s.overrides }
-  for (const p of h.parts) {
-    if (p.role !== 'wall' || p.mat !== 'wall' || p.id === 'suite-w.segment1' || surfaces[p.id]?.tile)
-      continue
-    delete surfaces[p.id]
-    delete overrides[p.id]
-  }
-  return { surfaces, overrides }
-}
+export {unify} from './samples.ts'
 export const combinations: [string, BathStyle][] = [
   ['웜 스톤', defaultBath()],
   [

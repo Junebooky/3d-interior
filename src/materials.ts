@@ -356,13 +356,33 @@ export function createTilePBR(
   wMm: number,
   hMm: number,
   gloss = 0.25,
+  photo?: string,
+  onReady?: () => void,
 ): TilePBR {
   const [tw, th] = parseTileSize(size)
   const { mapC, bumpC, roughC } = getTileCanvases(pattern, size, color, groutColor, groutWidthMm)
   const rx = wMm / tw
   const ry = hMm / th
+  const map = toTex(mapC, true, rx, ry)
+  if(photo){
+    const img=new Image()
+    let disposed=false
+    map.addEventListener('dispose',()=>{disposed=true})
+    img.onload=()=>{
+      if(disposed)return
+      const canvas=makeCanvas(512,512),ctx=canvas.getContext('2d')!
+      ctx.fillStyle=groutColor
+      ctx.fillRect(0,0,512,512)
+      const x=256*groutWidthMm/tw,y=256*groutWidthMm/th
+      ctx.drawImage(img,x,y,512-2*x,512-2*y)
+      map.image=canvas
+      map.needsUpdate=true
+      onReady?.()
+    }
+    img.src=photo
+  }
   return {
-    map: toTex(mapC, true, rx, ry),
+    map,
     bumpMap: toTex(bumpC, false, rx, ry),
     roughnessMap: toTex(roughC, false, rx, ry),
     roughness: Math.max(0.18, 0.72 - gloss * 0.48),

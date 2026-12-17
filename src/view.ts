@@ -237,7 +237,7 @@ export class View {
       this.house = shell(h, l.style, mode, next.cut, next.lid, () => this.request())
       this.scene.add(this.house)
       dispose(this.bathGroup)
-      this.bathGroup = createBathDetails(h, l.style, mode, next.cut, next.lid)
+      this.bathGroup = createBathDetails(h, l.style, mode, next.cut, next.lid, () => this.request())
       this.scene.add(this.bathGroup)
       dispose(this.interiorLightsGroup)
       this.interiorLightsGroup = createInteriorLights(h, l.style, mode)
