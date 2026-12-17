@@ -28,12 +28,14 @@ import living from './panoramas/living.jpg?inline'
 import kitchen from './panoramas/kitchen.jpg?inline'
 import base from './panoramas/base.json'
 import { NavigationMap } from './NavigationMap.tsx'
-import { sameMapGeometry } from './map-data.ts'
+import { sameMapGeometry, type MapPlan } from './map-data.ts'
 import './tour.css'
 
 const original: Partial<Record<Zone, string>> = { living, kitchen }
 const rad = Math.PI / 180
 type Camera = ReturnType<typeof shot>
+type RenderCapture={revision:string;camera:Camera;plan:MapPlan}
+type RenderResult={id:Zone;width:number;dataUrl:string;capture:RenderCapture}
 function floorPlan(h: House) {
   return {
     w: h.w,
@@ -105,6 +107,7 @@ async function blobToCapture(
   project: Project,
   id: Zone,
   point: Camera,
+  meta?: RenderCapture,
 ): Promise<Capture> {
   const url = URL.createObjectURL(blob)
   try {
@@ -113,7 +116,7 @@ async function blobToCapture(
     await img.decode()
     const nextZone = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
     return {
-      plan: floorPlan(
+      plan: meta?.plan ?? floorPlan(
         build(
           project.config,
           project.doorWidths,
@@ -122,10 +125,10 @@ async function blobToCapture(
         ),
       ),
       camera: point,
-      rev: revision(project),
+      rev: meta?.revision ?? revision(project),
       image: blob,
       width: width || img.naturalWidth,
-      other: shot(project, nextZone, point.height),
+      other: meta ? point : shot(project, nextZone, point.height),
       thumbnail: thumbnail(img, point.yaw),
     }
   } finally {
@@ -336,7 +339,7 @@ export function PhotoTour({
           data: {
             ok?: boolean
             revision?: string
-            results?: { id: Zone; width: number; dataUrl: string }[]
+            results?: RenderResult[]
           } | null,
         ) => {
           if (!active || !data?.ok || !data.results?.length) return
@@ -344,9 +347,9 @@ export function PhotoTour({
           for (const item of data.results) {
             try {
               const blob = dataUrlToBlob(item.dataUrl)
-              const cam = shot(project, item.id, height)
-              const cap = await blobToCapture(blob, item.width, project, item.id, cam)
-              loadedCaps[item.id] = { ...cap, rev: data.revision || cap.rev, source: 'blender' }
+              if(!item.capture||item.capture.camera.id!==item.id)continue
+              const cap = await blobToCapture(blob, item.width, project, item.id, item.capture.camera,item.capture)
+              loadedCaps[item.id] = { ...cap, source: 'blender' }
             } catch {
               // Skip invalid room artifact while preserving valid rooms.
             }
@@ -526,8 +529,8 @@ export function PhotoTour({
       const nextArtifacts: Partial<Record<Zone, Capture>> = { ...artifactShots }
       for (const item of json.results) {
         const blob = dataUrlToBlob(item.dataUrl)
-        const cam = shot(project, item.id, height)
-        const cap = await blobToCapture(blob, item.width, project, item.id, cam)
+        if(!item.capture||item.capture.camera.id!==item.id||item.capture.revision!==rev)throw Error('촬영 위치 정보가 일치하지 않아요.')
+        const cap = await blobToCapture(blob, item.width, project, item.id, item.capture.camera,item.capture)
         const nextEntry: Entry = { ...nextEntries[item.id], candidate: { ...cap, source: 'blender' } }
         await saveTour(key(item.id), nextEntry)
         nextEntries[item.id] = nextEntry
