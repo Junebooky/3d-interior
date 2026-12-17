@@ -7,8 +7,8 @@ import './space-studio.css'
 import './navigation-map.css'
 
 const points=(r:Parameters<typeof corners>[0])=>corners(r).map(p=>p.x+','+p.y).join(' ')
-type MapProps={house:MapPlan;items?:MapItem[];selected:string;onSelect?:(id:string)=>void;pose?:MapPose;mirrorPreview?:boolean;zoom?:number;allowed?:readonly string[];stations?:MapStation[];navigation?:boolean;disabled?:boolean}
-export function SpaceMap({house,items=[],selected,onSelect,pose,mirrorPreview=false,zoom=1,allowed,stations=[],navigation=false,disabled=false}:MapProps) {
+type MapProps={house:MapPlan;items?:MapItem[];selected:string;onSelect?:(id:string)=>void;pose?:MapPose;mirrorPreview?:boolean;zoom?:number;allowed?:readonly string[];stations?:MapStation[];activeStation?:string;navigation?:boolean;disabled?:boolean}
+export function SpaceMap({house,items=[],selected,onSelect,pose,mirrorPreview=false,zoom=1,allowed,stations=[],activeStation,navigation=false,disabled=false}:MapProps) {
   const rooms=roomList(house),selectedRoom=rooms.find(r=>r.id===selected)
   const bounds=mapBounds(house,zoom,pose?.walk?pose:selectedRoom,mirrorPreview)
   const flip=mirrorPreview
@@ -21,7 +21,14 @@ export function SpaceMap({house,items=[],selected,onSelect,pose,mirrorPreview=fa
       {house.builtIns?.filter(b=>!b.hidden).map(b=><polygon key={b.id} points={points(b)} fill="#fff" stroke="#a7b1b8" strokeWidth="28"/>)}
       {items.map(f=><polygon key={f.id} points={points(f)} fill={f.color||'#c4b9a9'} stroke="#8997a3" strokeWidth="24" opacity=".85"/>)}
       {rooms.map(r=><polygon key={r.id} points={points(r)} className={selected===r.id?'space-region selected':'space-region'} role={selectable(r.id)?'button':undefined} tabIndex={selectable(r.id)?0:undefined} aria-label={selectable(r.id)?(navigation?'미니맵에서 ':'')+r.name+' 이동':undefined} aria-pressed={selectable(r.id)?selected===r.id:undefined} onClick={()=>select(r.id)} onKeyDown={e=>{if(selectable(r.id)&&(e.key==='Enter'||e.key===' ')){e.preventDefault();select(r.id)}}}/>)}
-      {stations.filter(s=>s.id!==selected).map(s=><g key={s.id} pointerEvents="none"><circle cx={s.x} cy={s.y} r={105} fill="#657487" stroke="white" strokeWidth="35"/></g>)}
+      {stations.filter(s=>s.id!==(activeStation??selected)).map(s=>{
+        const enabled=!!onSelect&&!disabled
+        return <g key={s.id} className="map-station" role={enabled?'button':undefined} tabIndex={enabled?0:undefined}
+          aria-label={enabled?'촬영 지점 '+(s.label??s.id):undefined}
+          onClick={()=>{if(enabled)onSelect?.(s.id)}} onKeyDown={e=>{if(enabled&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onSelect?.(s.id)}}}>
+          <circle cx={s.x} cy={s.y} r={235} fill="transparent"/><circle cx={s.x} cy={s.y} r={125} fill="#657487" stroke="white" strokeWidth="45"/>
+        </g>
+      })}
       {pose?.walk&&<g className="map-pose" data-x={Math.round(pose.x)} data-y={Math.round(pose.y)} data-yaw={pose.yaw.toFixed(3)} transform={'translate('+pose.x+' '+pose.y+') rotate('+pose.yaw*180/Math.PI+')'} pointerEvents="none"><path d={conePath(pose.fov)} fill="#245ee3" opacity=".29"/><path d="M0 -205 L-135 135 L0 80 L135 135Z" fill="#245ee3" stroke="#fff" strokeWidth="35" strokeLinejoin="round"/></g>}
     </g>
     {rooms.map(r=><text key={r.id} x={flip?house.w-r.x:r.x} y={r.y} textAnchor="middle" dominantBaseline="central" fontSize={Math.min(350,Math.max(180,r.w/(r.name.length+1)))} fontWeight={selected===r.id?700:500} fill={selected===r.id?'#205ce4':'#485663'} stroke="#fff" strokeWidth="65" paintOrder="stroke" opacity={allowed&&!allowed.includes(r.id) ? .55 : 1} pointerEvents="none">{r.name}</text>)}

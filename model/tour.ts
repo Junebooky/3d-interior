@@ -4,7 +4,7 @@ import * as T from 'three'
 import { build } from '../src/architecture.ts'
 import { initial, parse, itemZ, defaultBath } from '../src/project.ts'
 import { furniture } from '../src/geometry.ts'
-import { shot, revision, zones } from '../src/tour-data.ts'
+import { shot, revision, zones, tourStations, isStation } from '../src/tour-data.ts'
 const arg = process.argv[2]
 const project = arg && arg !== '-' ? parse(readFileSync(arg, 'utf8')) : initial()
 const layout = project.layouts[project.active]
@@ -13,7 +13,10 @@ const target = 'artifacts/tour'
 mkdirSync(target, { recursive: true })
 const save = (name: string, data: unknown) =>
   writeFileSync(target + '/' + name + '.json', JSON.stringify(data))
-const cameras = zones.map((id) => shot(project, id, Number(process.argv[3] ?? 1600)))
+const height=Number(process.argv[3]??1600)
+const requested=process.argv[4]?.split(',').filter(isStation)
+const cameras=requested?.length?tourStations(project,height).filter(c=>requested.includes(c.id)):zones.map(id=>shot(project,id,height))
+if(requested?.length&&cameras.length!==new Set(requested).size)throw Error('일부 촬영 지점을 안전하게 배치할 수 없어요.')
 save('camera', {
   units: 'mm',
   origin: 'plan NW, right +X, down +Y, up +Z; yaw clockwise from north',

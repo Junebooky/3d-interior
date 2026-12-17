@@ -337,3 +337,24 @@ dialog.photoTour {
 .tourHeading span {
   line-height: 14px;
 }
+
+/* Room-specific stations and same-view comparison share the tour's glass controls. */
+.tourStations,.tourCompare {
+  position:absolute;left:50%;bottom:calc(var(--edge) + 78px);transform:translateX(-50%);
+  z-index:3;display:flex;align-items:center;gap:3px;padding:5px;max-width:calc(100vw - 24px);overflow-x:auto;
+}
+.photoTour .tourStations button { flex:none;display:grid;gap:2px;padding:7px 12px;white-space:nowrap; }
+.tourStations button small { font-size:10px;color:#d5dbe1;line-height:1.2; }
+.photoTour .tourStations button[aria-pressed='true'],.photoTour .tourCompare button[aria-pressed='true'] {background:#fff;color:#253144;}
+.tourStations button[aria-pressed='true'] small {color:#697789;}
+.tourCompare {bottom:var(--edge);}
+.photoTour .tourCompare button {padding:9px 14px;white-space:nowrap;}
+@media(max-width:840px) {
+  .tourStations {bottom:86px;}
+  .photoTour .tourStations button {padding:6px 9px;font-size:11px;}
+  .photoTour .tourCompare button {font-size:11px;padding:8px 10px;}
+}
+@media(max-height:490px) {
+  .tourStations {bottom:74px;}
+  .tourStations button small {display:none;}
+}
