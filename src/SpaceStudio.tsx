@@ -22,6 +22,18 @@ export function roomsForBuiltIn(b:BuiltIn,h:House):string[] {
 const roomIcon=(id:string)=>id==='living'?Sofa:id==='kitchen'?CookingPot:['bath','ensuite'].includes(id)?Bath:['west','east','master'].includes(id)?BedDouble:id==='entry'?DoorOpen:id==='balcony'?Sun:id==='utility'?WashingMachine:id==='dress'?Shirt:['storage','pantry','closet'].includes(id)?Archive:LayoutGrid
 const points=(r:Parameters<typeof corners>[0])=>corners(r).map(p=>p.x+','+p.y).join(' ')
 type Pose={x:number;y:number;yaw:number;walk:boolean}
+function BuiltInPreview({b}:{b:BuiltIn}) {
+  const id=b.id,partition=b.kind==='partition',oak='#c3a17e',edge='#95a2a9',white='#fffefa'
+  return <svg viewBox="0 0 64 64" aria-hidden="true">
+    {partition?<><path d="M12 49 V12 L52 18 V54Z" fill={b.mode==='wall'?'#ded8ce':'#dcecf2'} stroke={edge} strokeWidth="2" opacity={b.hidden ? .35 : 1}/><path d="M20 40 L40 20" stroke="white" strokeWidth="3"/></>:
+    id.endsWith('-wc')?<><rect x="13" y="10" width="20" height="28" rx="4" fill={white} stroke={edge}/><path d="M20 32 H52 Q55 43 39 51 L42 55 H21 L26 46Z" fill={white} stroke={edge}/><ellipse cx="38" cy="32" rx="16" ry="6" fill="#dce5e8" stroke={edge}/></>:
+    id.endsWith('-basin')||id==='counter-n'?<><path d="M10 25 H54 V50 H10Z" fill={id==='counter-n'?oak:white} stroke={edge}/><path d="M7 23 L15 15 H49 L57 23 V29 H7Z" fill={white} stroke={edge}/><ellipse cx="32" cy="22" rx="16" ry="5" fill="#dce5e8"/><path d="M32 19 V9 H39 V14" stroke={edge} strokeWidth="3" fill="none" strokeLinecap="round"/></>:
+    id.endsWith('-tub')?<><path d="M7 25 H57 L51 50 H13Z" fill={white} stroke={edge}/><path d="M7 25 L14 16 H50 L57 25 L51 30 H13Z" fill={white} stroke={edge}/><ellipse cx="32" cy="23" rx="20" ry="5" fill="#dce5e8"/></>:
+    id.startsWith('counter-')?<><path d="M10 19 H54 V52 H10Z" fill={oak} stroke={edge}/><path d="M8 15 H56 V23 H8Z" fill={white} stroke={edge}/><path d="M32 24 V52 M19 32 H26 M38 32 H45" stroke="#8f7861" strokeWidth="2"/></>:
+    id.includes('shelf')||id.includes('pantry')?<><rect x="12" y="9" width="40" height="46" fill="#d8c6ae" stroke={edge}/><path d="M12 22 H52 M12 37 H52 M12 49 H52" stroke="#9a836b" strokeWidth="3"/></>:
+    <><rect x="13" y="9" width="38" height="46" rx="2" fill={id.startsWith('utility-')?'#d7dce0':'#d8c6ae'} stroke={edge}/><path d="M32 9 V55 M27 31 H29 M35 31 H37" stroke="#9a836b" strokeWidth="2"/></>}
+  </svg>
+}
 export function SpaceMap({house,items,selected,onSelect,pose,mirrorPreview=false}:{house:House;items:Item[];selected:string;onSelect?:(id:string)=>void;pose?:Pose;mirrorPreview?:boolean}) {
   const rooms=roomList(house)
   const extent=house.rooms.flatMap(corners)
@@ -57,6 +69,7 @@ export function SpaceStudio(p:Props) {
     return v.subscribePose(setPose)
   },[view])
   const navigate=(id:string)=>{p.setRoom(id);p.move(id)}
+  const current=pose?.walk?rooms.find(r=>Math.abs(pose.x-r.x)<=r.w/2&&Math.abs(pose.y-r.y)<=r.d/2):undefined
   const showAll=!chosen
   const doors=house.doors.filter(d=>showAll||doorRooms[d.id]===room)
   const builtIns=house.builtIns.filter(b=>showAll||roomsForBuiltIn(b,house).includes(room))
@@ -68,7 +81,7 @@ export function SpaceStudio(p:Props) {
     {tab==='browse'&&<>
       <div className="space-heading"><h3>우리집 평면도</h3><button type="button" className="space-subtle" onClick={()=>p.move('')}>전체 보기</button></div>
       <SpaceMap house={house} items={items} selected={room} onSelect={navigate} pose={pose}/>
-      <p className="space-help">공간을 누르면 해당 위치로 이동해요.</p>
+      <p className="space-help">{current?'현재 위치: '+current.name+' · ':''}공간을 누르면 해당 위치로 이동해요.</p>
       <div className="space-room-grid">{rooms.map(r=>{const Icon=roomIcon(r.id);return <button key={r.id} type="button" aria-pressed={room===r.id} className={room===r.id?'on':''} onClick={()=>navigate(r.id)}><Icon/><span>{r.name}</span></button>})}</div>
       {chosen&&<div className="space-selected"><div><b>{chosen.name}</b><small>{Math.round(chosen.w)} × {Math.round(chosen.d)} mm</small></div><button type="button" onClick={()=>p.setTab('edit')}>편집 <ChevronRight/></button></div>}
     </>}
@@ -87,7 +100,7 @@ export function SpaceStudio(p:Props) {
       {doors.map(d=>{const open=view.current?.isDoorOpen(d.id)??true,hits=view.current?.doorCollisions(d.id)??[];return <button type="button" className={'space-action'+(hits.length?' collision':'')} key={d.id} aria-pressed={open} onClick={()=>p.toggleDoor(d.id)}><DoorPreview open={open} hit={!!hits.length}/><span>{doorNames[d.id]??d.id} 문<small>{open?'열림':'닫힘'} · {hits.length?'충돌 ('+hits.join(', ')+')':'간섭 없음'}</small></span>{hits.length?<TriangleAlert/>:<ChevronRight/>}</button>})}
       {!cover&&!doors.length&&<p className="space-help">이 공간에는 작동할 문이 없어요.</p>}
       <h3>기존 설비 · 유리벽</h3>
-      {builtIns.map(b=>{const Icon=b.kind==='partition'?Layers:roomIcon(roomsForBuiltIn(b,house)[0]??'');return <button type="button" className="space-action" key={b.id} onClick={()=>p.edit(b.id)}><Icon/><span>{b.name}<small>{b.hidden?(b.kind==='partition'?'철거 · 개방':'숨김'):b.mode==='wall'?'일반 벽':b.edited?'수정됨':Math.round(b.w)+' × '+Math.round(b.d)+' mm'}</small></span><ChevronRight/></button>})}
+      {builtIns.map(b=>{return <button type="button" className="space-action" key={b.id} onClick={()=>p.edit(b.id)}><BuiltInPreview b={b}/><span>{b.name}<small>{b.hidden?(b.kind==='partition'?'철거 · 개방':'숨김'):b.mode==='wall'?'일반 벽':b.edited?'수정됨':Math.round(b.w)+' × '+Math.round(b.d)+' mm'}</small></span><ChevronRight/></button>})}
       {!builtIns.length&&<p className="space-help">이 공간에 등록된 기존 설비가 없어요.</p>}
       {p.hasEdits&&<button className="wide" onClick={p.resetBuiltIns}>기존 요소 모두 원래대로</button>}
     </>}
