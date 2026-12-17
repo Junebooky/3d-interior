@@ -19,3 +19,7 @@
 @media(max-width:1060px) { .walk-navigation-map { right:12px; } }
 @media(max-width:760px) { .walk-navigation-map { top:114px; right:8px; } .navigation-map:not(.folded) { width:min(200px,55vw); } .navigation-map .space-map { max-height:20vh; } }
 @media(max-height:490px) { .walk-navigation-map { top:6px; right:8px; } .stage:has(.walk-navigation-map) .residentsPill { top:50px; } .photo-navigation-map { top:calc(var(--edge) + 54px); } .navigation-map .space-map { max-height:28vh; } }
+
+.map-station[role=button] {cursor:pointer;}
+.map-station[role=button]:hover circle:last-child,.map-station[role=button]:focus-visible circle:last-child {fill:#245ee3;stroke:#fff;stroke-width:65;}
+.map-station[role=button]:focus-visible {outline:none;}
