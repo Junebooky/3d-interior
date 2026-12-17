@@ -3,7 +3,7 @@ import { SampleLibrary } from './SampleLibrary.tsx'
 import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
 import { combinations, unify } from './finishes.ts'
-import {PlanStudio} from './PlanStudio.tsx'
+import { SpaceStudio, type SpaceTab } from './SpaceStudio.tsx'
 import {assetKey,axes,instantiate,type Asset} from './assets.ts'
 import { PhotoTour } from './PhotoTour.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as PE } from 'react'
@@ -25,7 +25,6 @@ import {
   Eye,
   FileJson,
   Focus,
-  FlipHorizontal2,
   Footprints,
   Layers,
   Minus,
@@ -45,7 +44,7 @@ import {
   TriangleAlert,
   Scan,
 } from 'lucide-react'
-import { build, distance, doorNames, type BuiltIn, type BuiltInEdit, type Point } from './architecture.ts'
+import { build, distance, type BuiltIn, type BuiltInEdit, type Point } from './architecture.ts'
 import { inspect, snap, inside, supportHeight } from './checks.ts'
 import {
   flipProject,
@@ -208,6 +207,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     [vrMode, setVrMode] = useState(false),
     [photos, setPhotos] = useState(false),
     [residents, setResidents] = useState({ woman: false, man: false })
+  const [spaceTab,setSpaceTab]=useState<SpaceTab>('browse')
+  const [spaceRoom,setSpaceRoom]=useState('')
   const pendingRoom = useRef('')
   const saveRevision = useRef(0)
   const savedProject = useRef<Project | null>(null)
@@ -1140,155 +1141,32 @@ function App({ start, problem }: { start: Project; problem: string }) {
               />
             )}
             {tool === 'space' && (
-              <>
-                <PlanStudio assets={project.assets ?? []} />
-                <h3>평면 방향</h3>
-                <button
-                  className="wide"
-                  aria-pressed={project.mirrored}
-                  onClick={() => {
-                    commit(flipProject(project))
-                    mark([])
-                    toast(project.mirrored ? '안방을 오른쪽으로 옮겼어요.' : '안방을 왼쪽으로 옮겼어요.')
-                  }}
-                >
-                  <FlipHorizontal2 />
-                  좌우 뒤집기
-                </button>
-                <p>
-                  현재 안방은 {project.mirrored ? '왼쪽' : '오른쪽'}에 있어요. 뒤집으면 모든 시안의
-                  가구와 문 열림 방향도 함께 바뀌어요.
-                </p>
-                <h3>벽 높이</h3>
-                <div className="actions">
-                  {[150, 1150, 0].map((n, i) => (
-                    <button
-                      key={n}
-                      className={cut === n ? 'on' : ''}
-                      onClick={() => {
-                        wall(n)
-                        setMode('3D')
-                        ceiling(false)
-                      }}
-                    >
-                      {['낮게', '절반', '전체'][i]}
-                    </button>
-                  ))}
-                </div>
-                <label className="line">
-                  공간 이름
-                  <input type="checkbox" checked={labels} onChange={() => names(!labels)} />
-                </label>
-                <label className="line">
-                  여성 캐릭터 (163cm)
-                  <input
-                    type="checkbox"
-                    checked={residents.woman}
-                    onChange={(e) => setResidents((r) => ({ ...r, woman: e.target.checked }))}
-                  />
-                </label>
-                <label className="line">
-                  남성 캐릭터 (182cm)
-                  <input
-                    type="checkbox"
-                    checked={residents.man}
-                    onChange={(e) => setResidents((r) => ({ ...r, man: e.target.checked }))}
-                  />
-                </label>
-                <label className="line">
-                  천장 덮기
-                  <input
-                    type="checkbox"
-                    checked={lid}
-                    onChange={() => {
-                      setMode('3D')
-                      ceiling(!lid)
-                    }}
-                  />
-                </label>
-                <section>
-                  <h3>공간으로 이동</h3>
-                  {house.rooms
-                    .filter((r) => !['niche', 'utilityNorth'].includes(r.id))
-                    .map((r) => (
-                      <button
-                        className="line"
-                        key={r.id}
-                        onClick={() => {
-                          if (!view.current?.reset(r.id)) toast('이 공간에 서 있을 자리가 부족해요.')
-                        }}
-                      >
-                        {r.name}
-                        <small>
-                          {Math.round(r.w)} × {Math.round(r.d)}
-                        </small>
-                      </button>
-                    ))}
-                  <p>벽 중심선 기준 · mm</p>
-                </section>
-                <section>
-                  <h3>분리수거장 · 방문 작동</h3>
-                  <p>3D/2D 화면에서 수납장 가림막이나 각 방문을 직접 클릭해도 열고 닫을 수 있어요.</p>
-                  <button
-                    className="wide"
-                    onClick={() => {
-                      const open = view.current?.toggleBayCover() ?? false
-                      bumpCover((n) => n + 1)
-                      toast(open ? '분리수거장 가림막을 올렸어요.' : '분리수거장 가림막을 내렸어요.')
-                    }}
-                  >
-                    {view.current?.isBayCoverOpen() ? '분리수거함 가림막 내리기' : '분리수거함 가림막 올리기'}
-                  </button>
-                  {house.doors.map((d) => {
-                    const open = view.current?.isDoorOpen(d.id) ?? true
-                    const hits = view.current?.doorCollisions(d.id) ?? []
-                    return (
-                      <button
-                        className="line"
-                        key={d.id}
-                        onClick={() => {
-                          const res = view.current?.toggleDoor(d.id)
-                          bumpCover((n) => n + 1)
-                          if (res)
-                            toast(
-                              `${res.name} ${res.open ? '열림' : '닫힘'} · ${res.collisions.length ? res.collisions.join(', ') + ' — 문과 부딪혀요!' : '간섭 없음'}`,
-                            )
-                        }}
-                      >
-                        {doorNames[d.id] ? doorNames[d.id] + ' 문' : d.id}
-                        <small style={hits.length ? { color: '#d74134', fontWeight: 600 } : undefined}>
-                          {hits.length ? `충돌 (${hits[0]})` : open ? '열림' : '닫힘'}
-                        </small>
-                      </button>
-                    )
-                  })}
-                </section>
-                <section>
-                  <h3>기존 설비 · 유리벽 편집</h3>
-                  <p>화면에서 변기, 화장대, 주방 상판, 유리벽을 직접 눌러도 편집할 수 있어요.</p>
-                  {house.builtIns.map((b) => (
-                    <button className="line" key={b.id} onClick={() => choose('', b.id)}>
-                      {b.name}
-                      <small>
-                        {b.hidden
-                          ? b.kind === 'partition'
-                            ? '철거 · 개방'
-                            : '숨김'
-                          : b.mode === 'wall'
-                            ? '일반 벽'
-                            : b.edited
-                              ? '수정됨'
-                              : Math.round(b.w) + ' × ' + Math.round(b.d)}
-                      </small>
-                    </button>
-                  ))}
-                  {Object.keys(layout.builtIns ?? {}).length > 0 && (
-                    <button className="wide" onClick={() => commit(revise({ builtIns: undefined }))}>
-                      기존 요소 모두 원래대로
-                    </button>
-                  )}
-                </section>
-              </>
+              <SpaceStudio house={house} items={items} assets={project.assets??[]} view={view}
+                tab={spaceTab} setTab={setSpaceTab} room={spaceRoom} setRoom={setSpaceRoom}
+                move={id=>{
+                  if(!id)setSpaceRoom('')
+                  if(!view.current?.focusRoom(id||undefined))toast('이 공간에 서 있을 자리가 부족해요.')
+                }}
+                cut={cut} setCut={n=>{wall(n);setVrMode(false);setMode('3D');ceiling(false)}}
+                mirrored={project.mirrored} flip={()=>{
+                  commit(flipProject(project));mark([])
+                  toast(project.mirrored?'안방을 오른쪽으로 옮겼어요.':'안방을 왼쪽으로 옮겼어요.')
+                }}
+                labels={labels} setLabels={names} lid={lid} setLid={v=>{setVrMode(false);setMode('3D');ceiling(v)}}
+                residents={residents} setResident={(key,v)=>setResidents(r=>({...r,[key]:v}))}
+                toggleCover={()=>{
+                  const open=view.current?.toggleBayCover()??false
+                  bumpCover(n=>n+1)
+                  toast(open?'분리수거장 가림막을 올렸어요.':'분리수거장 가림막을 내렸어요.')
+                }}
+                toggleDoor={id=>{
+                  const res=view.current?.toggleDoor(id)
+                  bumpCover(n=>n+1)
+                  if(res)toast(res.name+' '+(res.open?'열림':'닫힘')+' · '+(res.collisions.length?res.collisions.join(', ')+' — 문과 부딪혀요!':'간섭 없음'))
+                }}
+                edit={id=>choose('',id)} hasEdits={Object.keys(layout.builtIns??{}).length>0}
+                resetBuiltIns={()=>{if(confirm('이 시안의 기존 요소를 모두 원래대로 돌릴까요?'))commit(revise({builtIns:undefined}))}}
+              />
             )}
             {tool === 'style' && (() => {
               const bath: BathStyle = st.bath ?? defaultBath()
