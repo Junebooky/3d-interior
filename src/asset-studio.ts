@@ -21,7 +21,7 @@ export function studioSpec(kind:string,variant:string) {
   return studioSpecs.find(s=>s.kind===kind&&s.variant===variant)
 }
 export type StudioEntry = {
-  id:string; fingerprint:string; resolution:512|1024; imageSha:string; modelSha:string
+  id:string; fingerprint:string; inputSha:string; resolution:512|1024; imageSha:string; modelSha:string
   boundsMm:[number,number,number]; meshes:number
 }
 export type StudioManifest = {version:number;source:string;entries:Record<string,StudioEntry>}
@@ -29,7 +29,7 @@ export function validStudioEntry(e:unknown,id:string):e is StudioEntry {
   if(!e||typeof e!=='object')return false
   const v=e as StudioEntry
   const hex=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
-  return v.id===id&&!!studioSpecs.find(s=>s.id===id&&s.render)&&hex(v.fingerprint)&&hex(v.imageSha)&&hex(v.modelSha)&&
+  return v.id===id&&!!studioSpecs.find(s=>s.id===id&&s.render)&&hex(v.fingerprint)&&hex(v.inputSha)&&hex(v.imageSha)&&hex(v.modelSha)&&
     (v.resolution===512||v.resolution===1024)&&Number.isInteger(v.meshes)&&v.meshes>0&&
     Array.isArray(v.boundsMm)&&v.boundsMm.length===3&&v.boundsMm.every(n=>Number.isFinite(n)&&n>0)
 }
