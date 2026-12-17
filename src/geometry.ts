@@ -1,3 +1,4 @@
+import { fixtureParts } from './fixtures.ts'
 import { bathBounds } from './finishes.ts'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
@@ -155,7 +156,7 @@ export function shell(
   const cap = material(floor ? '#464c54' : '#f8f6f1', 'wall')
   const wallH = walk ? h.config.height : floor ? 85 : cut === 0 ? h.config.height : cut
   const roomMap = new Map(h.rooms.map((r) => [r.id, r]))
-  for (const p of h.parts) {
+  for (const p of fixtureParts(h,bath.fixtures)) {
     if (
       (p.role === 'ceiling' && !walk && !lid) ||
       (p.role === 'header' && !walk && !lid) ||
@@ -185,7 +186,7 @@ export function shell(
       p.color ??
       { wall: s.wall, oak: s.oak, ceiling: s.ceiling }[p.mat] ??
       palette[p.mat as keyof typeof palette]
-    const isBathFixture = !!p.owner && /^(main|en)-/.test(p.owner)
+    const isBathFixture = /^(main|en)-/.test(p.owner ?? p.id)
     let mat: T.Material | T.Material[] = material(track ? '#abcfe1' : color, p.mat, isBathFixture)
     if (!floor && (photoreal || s.wallFinish === 'custom') && p.role === 'wall' && p.mat === 'wall') {
       const spanW = Math.max(p.w, p.d)
@@ -404,14 +405,16 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
       const cabW = (back === 'n' || back === 's' ? Math.max(580, basin.w * 1.15) : Math.max(580, basin.d * 1.15)) / 1000
       const cabH = Math.min(0.76, (topZ - 1160) / 1000)
       const cabD = 0.14
+      const frame = bath.fixtures?.mirror
+      const framed = frame === 'oak' || frame === 'dark'
       const body = new T.Mesh(
         new T.BoxGeometry(cabW, cabH, cabD),
-        new T.MeshStandardMaterial({ color: '#f3f1ec', roughness: 0.45, metalness: 0.05 }),
+        new T.MeshStandardMaterial({ color: frame==='oak'?'#bc9168':frame==='dark'?'#252629':'#f3f1ec', roughness: 0.45, metalness: 0.05 }),
       )
       body.castShadow = true
       cab.add(body)
       const mirror = new T.Mesh(
-        new T.BoxGeometry(cabW * 0.96, cabH * 0.95, 0.012),
+        new T.BoxGeometry(cabW * (framed?0.88:0.96), cabH * (framed?0.90:0.95), 0.012),
         new T.MeshPhysicalMaterial({
           color: '#e8eef5',
           metalness: 0.96,

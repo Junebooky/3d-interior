@@ -1,3 +1,4 @@
+import { fixtureName } from './fixture-options.ts'
 import { type Sample, targets, targetNames } from './samples.ts'
 import { createPortal } from 'react-dom'
 import type { House } from './architecture.ts'
@@ -48,6 +49,25 @@ export function FinishSheet({
       '거울 LED ' + (bath.mirrorLed ? (bath.ledKelvin ?? 3000) + ' K' : '꺼짐'),
       bath.shelfDepth ? '선반 깊이 ' + bath.shelfDepth + ' mm' : '선반 없음',
     ],
+    ...rooms.map((r) => {
+      const common = r.id === 'bath'
+      const prefix = common ? 'main-' : 'en-'
+      const has = (kind: string) => house.builtIns.some((v) => v.id === prefix + kind && !v.hidden)
+      return [
+        r.name + ' 설비',
+        has('basin')
+          ? fixtureName('basin', bath.fixtures) + ' · ' + fixtureName('mirror', bath.fixtures)
+          : '세면대 제외',
+        has('wc') ? fixtureName('wc', bath.fixtures) : '변기 제외',
+        common && has('tub') ? fixtureName('tub', bath.fixtures) : '욕조 없음',
+        [
+          has('basin') || has('tub') ? fixtureName('tap', bath.fixtures) : '',
+          fixtureName('shower', bath.fixtures),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ]
+    }),
     ['공간', '폭 × 깊이 (mm)', '높이 (mm)', '벽 (㎡)', '바닥 (㎡)'],
     ...rooms.map((r) => [
       r.name,

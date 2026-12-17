@@ -673,7 +673,7 @@ def part(p):
     name = p['id']
     k = p['mat']
     # Handled by dedicated contoured builders below
-    if name in ('counter-n.tap', 'counter-n.spout') or name.startswith(('main-wc.', 'en-wc.')):
+    if name in ('counter-n.tap', 'counter-n.spout') or (name.startswith(('main-wc.', 'en-wc.')) and '.design-' not in name):
         return
 
     sf = style.get('surfaces', {}).get(name, {})
@@ -967,7 +967,10 @@ def build_bath_details():
     mirror_led = bath.get('mirrorLed', True)
     hw_mat = material(hw_col, 'hardware', 0.18, 0.92)
     mirror_mat = material('#edf2f7', '', 0.018, 0.98)
-    cab_mat = material('#f3f1ec', 'painted', 0.34)
+    frame = bath.get('fixtures', {}).get('mirror')
+    framed = frame in ('oak', 'dark')
+    cab_mat = material({'oak': '#bc9168', 'dark': '#252629'}.get(frame, '#f3f1ec'),
+                       'oak' if frame == 'oak' else 'painted', 0.34)
     glass_mat = material('#d8e6ef', 'furniture-glass', 0.03, 0)
     grout_mat = material(grout_col, 'tile', 0.78)
     inside_half = house['config']['inside'] / 2.0
@@ -1075,17 +1078,17 @@ def build_bath_details():
             off = cab_d / 2 + 0.006
             ox, oy = {'n': (0, off), 's': (0, -off), 'w': (off, 0), 'e': (-off, 0)}[back]
             # Split mirror cabinet into two sleek frameless sliding mirror doors with 2mm seam
-            for sgn in (-1, 1):
+            for sgn in ((0,) if framed else (-1, 1)):
                 mx_off = sgn * (cab_w * 0.245) if back in ('n', 's') else 0.0
                 my_off = 0.0 if back in ('n', 's') else sgn * (cab_w * 0.245)
                 box(
                     f'{room_id}.mirror_{sgn}',
                     cx_m + ox + mx_off,
                     cy_m + oy + my_off,
-                    mz + cab_h * 0.02,
-                    cab_w * 0.482,
+                    mz + cab_h * (0.05 if framed else 0.02),
+                    cab_w * (0.88 if framed else 0.482),
                     0.012,
-                    cab_h * 0.96,
+                    cab_h * (0.90 if framed else 0.96),
                     mirror_mat,
                     0.001,
                     ang,

@@ -821,3 +821,44 @@ test('material photo catalog applies to both baths, survives reload and clears s
   await expect(p.locator('.finish-print img')).toHaveCount(2)
   await expect(sheet.getByLabel('바닥 타일 단가 (원/㎡)')).toHaveValue('18000')
 })
+
+test('both bathrooms share fixture designs through presets, reload, reset and undo', async ({
+  page: p,
+}) => {
+  await p.goto('/')
+  await ready(p)
+  await button(p, '마감').click()
+  await button(p, '공용 욕실 보기').click()
+  await frame(p)
+  const canvas = p.locator('.viewport canvas').first()
+  const before = await canvas.screenshot()
+  const variants = [
+    '오크 서랍장',
+    '벽걸이 양변기',
+    '스톤 욕조',
+    '사각 수전',
+    '원형 레인샤워',
+    '블랙 프레임',
+  ]
+  for (const name of variants) await button(p, name).click()
+  await frame(p)
+  expect((await canvas.screenshot()).equals(before)).toBe(false)
+  await button(p, '부부 욕실 보기').click()
+  await button(p, '웜 스톤').click()
+  await expect(p.locator('.status')).toHaveText('저장됨')
+  await p.reload()
+  await ready(p)
+  await button(p, '마감').click()
+  for (const name of variants) await expect(button(p, name)).toHaveAttribute('aria-pressed', 'true')
+  const sheet = p.locator('.finish-sheet:not(.samples)')
+  await sheet.locator('summary').click()
+  const rooms = sheet.locator('tr').filter({ hasText: /욕실 설비/ })
+  await expect(rooms).toHaveCount(2)
+  for (const name of variants.filter((n) => n !== '스톤 욕조'))
+    await expect(rooms.filter({ hasText: name })).toHaveCount(2)
+  await expect(rooms.filter({ hasText: '스톤 욕조' })).toHaveCount(1)
+  await button(p, '설비 디자인 초기화').click()
+  await expect(button(p, '기본 세면대')).toHaveAttribute('aria-pressed', 'true')
+  await button(p, '실행 취소').click()
+  await expect(button(p, '오크 서랍장')).toHaveAttribute('aria-pressed', 'true')
+})

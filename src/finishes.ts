@@ -31,6 +31,7 @@ export function quantities(h: House) {
         d = y1 - y0
       const door = h.doors.find((v) => v.id.startsWith(r.id))?.r ?? 0
       return {
+        id: r.id,
         name: r.name,
         w,
         d,

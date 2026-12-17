@@ -1,3 +1,4 @@
+import { validFixtures, type Fixtures } from './fixture-options.ts'
 import {validSample,validPhoto,targets,type Sample,type Target} from './samples.ts'
 import {validateAsset,validSources,assetKey,type Asset,type Sources} from './assets.ts'
 import {
@@ -101,6 +102,7 @@ export type SurfaceFinish = {
   image?: string
 }
 export type BathStyle = {
+  fixtures?: Fixtures
   wallImage?: string
   floorImage?: string
   wallColor: string
@@ -393,6 +395,7 @@ export function parse(input: string): Project {
       const b = s.bath
       check(b !== null && typeof b === 'object' && !Array.isArray(b))
       check(
+        (b.fixtures === undefined || validFixtures(b.fixtures)) &&
         (b.wallImage===undefined || validPhoto(b.wallImage)) &&
         (b.floorImage===undefined || validPhoto(b.floorImage)) &&
         color(b.wallColor) &&

@@ -1,3 +1,4 @@
+import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName } from './fixture-options.ts'
 import { SampleLibrary } from './SampleLibrary.tsx'
 import { installSample, manualFinish, type Target } from './samples.ts'
 import { FinishSheet } from './FinishSheet.tsx'
@@ -342,7 +343,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     if (p.mirrored !== project.mirrored) mark([])
     if (
       tool === 'config' ||
-      (tool !== 'builtIn' && !p.layouts[p.active].items.some((i) => i.id === selected))
+      (tool !== 'style' && tool !== 'builtIn' && !p.layouts[p.active].items.some((i) => i.id === selected))
     )
       choose()
   }
@@ -1505,6 +1506,21 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         onChange={(e) => updateBath({ groutWidth: +e.target.value })}
                       />
                     </label>
+                    <h3>욕실 설비 디자인</h3>
+                    <p>두 욕실에 함께 적용해요. 욕조는 공용 욕실에만 있어요. 설비 위치와 치수는 그대로 유지해요.</p>
+                    {fixtureKeys.map(k=>(
+                      <div key={k}>
+                        <p>{fixtureTitles[k]}</p>
+                        <div className="chip-grid">
+                          {Object.entries(fixtureOptions[k]).map(([id,label])=>{
+                            const active=(bath.fixtures?.[k]??'standard')===id
+                            return <button key={id} aria-pressed={active} className={active?'on':''}
+                              onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})}>{label}</button>
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                    <button className="wide" onClick={()=>updateBath({fixtures:undefined})}>설비 디자인 초기화</button>
                     <p>수전 · 하드웨어</p>
                     <div className="chip-grid">
                       {hardwareLabels.map(([id, label]) => (
@@ -1840,6 +1856,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     욕실 벽 {tileLabels.find(([id])=>id===b.wallTile)?.[1]} {b.wallTileSize} {b.wallColor} ·
                     바닥 {tileLabels.find(([id])=>id===b.floorTile)?.[1]} {b.floorTileSize} {b.floorColor}
                   </p>
+                  <p>{fixtureKeys.map(k=>fixtureName(k,b.fixtures)).join(' · ')}</p>
                   {l.assigned && <p>{[l.brief?.paper,l.brief?.wall,l.brief?.floor].filter(Boolean).join(' / ')}</p>}
                   <img src={src} alt={l.name} />
                   <button className="primary" onClick={() => switchTo(n)}>

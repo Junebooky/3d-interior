@@ -1,3 +1,4 @@
+import { fixtureParts } from '../src/fixtures.ts'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import * as T from 'three'
 import { build } from '../src/architecture.ts'
@@ -22,7 +23,7 @@ save('camera', {
   layoutId: layout.id,
   name: layout.name,
 })
-save('shell', { ...house, style: { ...layout.style, bath: layout.style.bath ?? defaultBath() } })
+save('shell', { ...house, parts: fixtureParts(house, layout.style.bath?.fixtures), style: { ...layout.style, bath: layout.style.bath ?? defaultBath() } })
 const meshes: unknown[] = []
 save(
   'furniture',
