@@ -116,6 +116,10 @@ export class View {
       this.target=from
       this.scale=fromScale
       this.request()
+    } else if(this.state.mode==='walk'&&!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // Walking through a wall would be misleading. Jump to the validated viewpoint and fade in.
+      this.renderer.domElement.getAnimations().forEach(a=>a.cancel())
+      this.renderer.domElement.animate([{opacity:.35},{opacity:1}],{duration:220,easing:'ease-out'})
     }
     return true
   }
