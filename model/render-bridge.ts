@@ -8,7 +8,7 @@ import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plugin } from 'vite'
 import { catalog, parse } from '../src/project.ts'
-import { revision, zones as allZones, type Zone, type shot } from '../src/tour-data.ts'
+import { revision, zones as allZones, stationIds, tourStations, type Zone, type StationId, type TourCamera } from '../src/tour-data.ts'
 
 import type { MapPlan } from '../src/map-data.ts'
 
@@ -85,8 +85,8 @@ function runBlender(blenderPath: string, envVars: Record<string, string>) {
     })
   })
 }
-type RenderCapture={revision:string;camera:ReturnType<typeof shot>;plan:MapPlan;file:string;sha256:string}
-function verifiedCapture(dir:string,id:Zone) {
+type RenderCapture={revision:string;camera:TourCamera;plan:MapPlan;file:string;sha256:string}
+function verifiedCapture(dir:string,id:StationId) {
   try {
     const capture=JSON.parse(readFileSync(resolve(dir,id+'-capture.json'),'utf8')) as RenderCapture
     if(![id+'.png',id+'-window.png'].includes(capture.file)||capture.camera.id!==id||!capture.revision||!Number.isFinite(capture.camera.x)||!Number.isFinite(capture.camera.y)||!Number.isFinite(capture.camera.height)||!Number.isFinite(capture.camera.yaw)||!Array.isArray(capture.plan.rooms)||!Array.isArray(capture.plan.parts)||!Number.isFinite(capture.plan.w)||!Number.isFinite(capture.plan.d))return undefined
@@ -193,9 +193,9 @@ export function tourRenderBridge(): Plugin {
       if (url === '/api/render-tour/artifacts' && req.method === 'GET') {
         try {
           const tourDir=resolve('artifacts/tour')
-          const results:{id:Zone;width:number;dataUrl:string;capture:RenderCapture}[]=[]
+          const results:{id:StationId;width:number;dataUrl:string;capture:RenderCapture}[]=[]
           // Legacy images stay on disk; without per-image metadata they cannot safely be auto-linked.
-          for(const id of allZones){
+          for(const id of stationIds){
             const verified=verifiedCapture(tourDir,id)
             if(!verified)continue
             try {
@@ -222,15 +222,17 @@ export function tourRenderBridge(): Plugin {
         try {
           const payload = await readJsonBody(req)
           const project = parse(JSON.stringify(payload.project))
-          const validSet = new Set<string>(allZones)
+          const validSet = new Set<string>(stationIds)
           const requestedZones = Array.isArray(payload.zones)
-            ? payload.zones.filter((z): z is Zone => typeof z === 'string' && validSet.has(z))
+            ? payload.zones.filter((z): z is StationId => typeof z === 'string' && validSet.has(z))
             : [...allZones]
-          const targetZones = requestedZones.length ? [...new Set(requestedZones)] : [...allZones]
+          const targetZones:StationId[] = requestedZones.length ? [...new Set(requestedZones)] : [...allZones]
           const height = Math.max(400, Math.min(project.config.height - 60, Number(payload.height) || 1600))
           const quality = payload.quality === '2k' ? '2k' : payload.quality === '8k' ? '8k' : '4k'
           if (quality === '8k' && targetZones.length !== 1)
             throw new Error('8K 최종 렌더는 한 번에 한 공간씩 진행해 주세요.')
+          const available=new Set(tourStations(project,height).map(c=>c.id))
+          if(targetZones.some(z=>!available.has(z)))throw Error('일부 촬영 지점을 안전하게 배치할 수 없어요.')
           const width = quality === '8k' ? 8192 : quality === '4k' ? 4096 : 2048
           const samples = quality === '8k' ? 256 : quality === '4k' ? 128 : 32
 
@@ -247,7 +249,7 @@ export function tourRenderBridge(): Plugin {
           }
 
           progress = { done: 0, total: targetZones.length, currentZone: targetZones[0] }
-          await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height)])
+          await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height), targetZones.join(',')])
 
           const poll = setInterval(() => {
             const doneCount = targetZones.filter((z) => existsSync(resolve(tourDir, `${z}.png`))).length
@@ -266,13 +268,13 @@ export function tourRenderBridge(): Plugin {
             clearInterval(poll)
           }
 
-          const results: { id: Zone; width: number; dataUrl: string; capture:RenderCapture }[] = []
+          const results: { id: StationId; width: number; dataUrl: string; capture:RenderCapture }[] = []
           for (const z of targetZones) {
             const pngPath = resolve(tourDir, `${z}.png`)
             const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
             if (!existsSync(pngPath)) continue
             let dataUrl = await pngToJpegBase64(pngPath, tourJpg, 93)
-            if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(z)) {
+            if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(z as Zone)) {
               progress = { done: results.length, total: targetZones.length, currentZone: z }
               await runBlender(blenderPath, {
                 WIDTH: String(width),
