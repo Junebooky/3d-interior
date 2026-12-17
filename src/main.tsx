@@ -1394,11 +1394,20 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         onChange={(e) => updateBath({ mirrorLed: e.target.checked })}
                       />
                     </label>
-                    {bath.mirrorLed && <div className="finish-option-grid">
-                      {([3000,4000,6000] as const).map(v=><FinishOption key={v} kind="led" variant={String(v)}
-                        label={v+' K'} active={(bath.ledKelvin??3000)===v}
-                        onClick={()=>updateBath({ledKelvin:v})}/>)}
-                    </div>
+                    {bath.mirrorLed && (
+                      <div className="finish-option-grid">
+                        {([3000, 4000, 6000] as const).map((v) => (
+                          <FinishOption
+                            key={v}
+                            kind="led"
+                            variant={String(v)}
+                            label={v + ' K'}
+                            active={(bath.ledKelvin ?? 3000) === v}
+                            onClick={() => updateBath({ ledKelvin: v })}
+                          />
+                        ))}
+                      </div>
+                    )}
                     <p>거울 아래 선반 · 깊이</p>
                     <div className="finish-option-grid">
                       {([0,100,150] as const).map(v=><FinishOption key={v} kind="shelf" variant={String(v)}
