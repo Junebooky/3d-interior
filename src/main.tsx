@@ -1,3 +1,4 @@
+import { FinishOption } from './FinishOption.tsx'
 import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName } from './fixture-options.ts'
 import { SampleLibrary } from './SampleLibrary.tsx'
 import { installSample, manualFinish, type Target } from './samples.ts'
@@ -1356,16 +1357,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     <h3>벽지 질감 · 패턴</h3>
                     <button className="wide" onClick={()=>{change(unify(house,st));toast('부분 벽지를 기본 벽지로 통일했어요.')}}>모든 방 벽지 통일</button>
                     <p>기본 색상과 패턴으로 맞춰요. 타일·아트월과 바닥의 부분 설정은 유지해요.</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid">
                       {wallpaperLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={(st.wallFinish ?? 'silk') === id ? 'on' : ''}
-                          onClick={() => change({ wallFinish: id, wallImage: undefined })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={(st.wallFinish ?? 'silk') === id}
+                          kind="wallpaper" color={st.wall} onClick={() => change({ wallFinish: id, wallImage: undefined })} />
                       ))}
                     </div>
                     <label className="wide upload-btn">
@@ -1425,29 +1420,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       </button>
                     </div>
                     <p>벽 타일</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.wallTile === id ? 'on' : ''}
-                          onClick={() => updateBath({ wallTile: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.wallTile === id}
+                          kind="tile" color={bath.wallColor} grout={bath.groutColor} size={bath.wallTileSize} onClick={() => updateBath({ wallTile: id })} />
                       ))}
                     </div>
                     <p>벽 타일 규격 (mm)</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid two-up">
                       {tileSizeLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.wallTileSize === id ? 'on' : ''}
-                          onClick={() => updateBath({ wallTileSize: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.wallTileSize === id}
+                          kind="size" color={bath.wallColor} grout={bath.groutColor} onClick={() => updateBath({ wallTileSize: id })} />
                       ))}
                     </div>
                     <Swatch
@@ -1456,29 +1439,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       set={(v) => updateBath({ wallColor: v })}
                     />
                     <p>바닥 타일</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid">
                       {tileLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.floorTile === id ? 'on' : ''}
-                          onClick={() => updateBath({ floorTile: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.floorTile === id}
+                          kind="tile" color={bath.floorColor} grout={bath.groutColor} size={bath.floorTileSize} onClick={() => updateBath({ floorTile: id })} />
                       ))}
                     </div>
                     <p>바닥 타일 규격 (mm)</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid two-up">
                       {tileSizeLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.floorTileSize === id ? 'on' : ''}
-                          onClick={() => updateBath({ floorTileSize: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.floorTileSize === id}
+                          kind="size" color={bath.floorColor} grout={bath.groutColor} onClick={() => updateBath({ floorTileSize: id })} />
                       ))}
                     </div>
                     <Swatch
@@ -1510,40 +1481,28 @@ function App({ start, problem }: { start: Project; problem: string }) {
                     {fixtureKeys.map(k=>(
                       <div key={k}>
                         <p>{fixtureTitles[k]}</p>
-                        <div className="chip-grid">
-                          {Object.entries(fixtureOptions[k]).map(([id,label])=>{
-                            const active=(bath.fixtures?.[k]??'standard')===id
-                            return <button key={id} aria-pressed={active} className={active?'on':''}
-                              onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})}>{label}</button>
-                          })}
+                        <div className="finish-option-grid" role="group" aria-label={fixtureTitles[k]}>
+                          {Object.entries(fixtureOptions[k]).map(([id,label])=>(
+                            <FinishOption key={id} kind={k} variant={id} label={label}
+                              active={(bath.fixtures?.[k]??'standard')===id} color={bath.hardware}
+                              onClick={()=>updateBath({fixtures:{...bath.fixtures,[k]:id}})} />
+                          ))}
                         </div>
                       </div>
                     ))}
                     <button className="wide" onClick={()=>updateBath({fixtures:undefined})}>설비 디자인 초기화</button>
                     <p>수전 · 하드웨어</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid two-up">
                       {hardwareLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.hardware === id ? 'on' : ''}
-                          onClick={() => updateBath({ hardware: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.hardware === id}
+                          kind="hardware" onClick={() => updateBath({ hardware: id })} />
                       ))}
                     </div>
                     <p>샤워 파티션</p>
-                    <div className="chip-grid">
+                    <div className="finish-option-grid">
                       {partitionLabels.map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className={bath.partition === id ? 'on' : ''}
-                          onClick={() => updateBath({ partition: id })}
-                        >
-                          {label}
-                        </button>
+                        <FinishOption key={id} variant={id} label={label} active={bath.partition === id}
+                          kind="partition" onClick={() => updateBath({ partition: id })} />
                       ))}
                     </div>
                     <label className="line">
@@ -1554,16 +1513,16 @@ function App({ start, problem }: { start: Project; problem: string }) {
                         onChange={(e) => updateBath({ mirrorLed: e.target.checked })}
                       />
                     </label>
-                    {bath.mirrorLed && <div className="chip-grid">
-                      {([3000,4000,6000] as const).map(v=><button key={v}
-                        className={(bath.ledKelvin??3000)===v?'on':''}
-                        onClick={()=>updateBath({ledKelvin:v})}>{v} K</button>)}
-                    </div>}
+                    {bath.mirrorLed && <div className="finish-option-grid">
+                      {([3000,4000,6000] as const).map(v=><FinishOption key={v} kind="led" variant={String(v)}
+                        label={v+' K'} active={(bath.ledKelvin??3000)===v}
+                        onClick={()=>updateBath({ledKelvin:v})}/>)}
+                    </div>
                     <p>거울 아래 선반 · 깊이</p>
-                    <div className="chip-grid">
-                      {([0,100,150] as const).map(v=><button key={v}
-                        className={(bath.shelfDepth??0)===v?'on':''}
-                        onClick={()=>updateBath({shelfDepth:v})}>{v?v+' mm':'선반 없음'}</button>)}
+                    <div className="finish-option-grid">
+                      {([0,100,150] as const).map(v=><FinishOption key={v} kind="shelf" variant={String(v)}
+                        label={v?v+' mm':'선반 없음'} active={(bath.shelfDepth??0)===v}
+                        onClick={()=>updateBath({shelfDepth:v})}/>)}
                     </div>
                   </section>
                   <section>
@@ -1584,26 +1543,20 @@ function App({ start, problem }: { start: Project; problem: string }) {
                             })
                           }}
                         />
-                        <div className="chip-grid">
+                        <div className="finish-option-grid">
                           {(['silk', 'temba', 'wainscot', 'concrete'] as WallpaperPattern[]).map((wp) => (
-                            <button
-                              key={wp}
-                              type="button"
-                              className={sf?.wallpaper === wp && !sf?.tile ? 'on' : ''}
-                              onClick={() => updateSurface({ wallpaper: wp, tile: undefined })}
-                            >
-                              {wallpaperLabels.find((x) => x[0] === wp)?.[1]}
-                            </button>
+                            <FinishOption key={wp} kind="wallpaper" variant={wp}
+                              color={sf?.color ?? st.overrides[surface] ?? st.wall}
+                              label={wallpaperLabels.find((x) => x[0] === wp)?.[1] ?? wp}
+                              active={sf?.wallpaper === wp && !sf?.tile}
+                              onClick={() => updateSurface({ wallpaper: wp, tile: undefined })} />
                           ))}
                           {(['porcelain', 'marble', 'terrazzo'] as TilePattern[]).map((tl) => (
-                            <button
-                              key={tl}
-                              type="button"
-                              className={sf?.tile === tl ? 'on' : ''}
-                              onClick={() => updateSurface({ tile: tl })}
-                            >
-                              {tileLabels.find((x) => x[0] === tl)?.[1]}
-                            </button>
+                            <FinishOption key={tl} kind="tile" variant={tl}
+                              color={sf?.color ?? st.overrides[surface] ?? st.wall}
+                              label={tileLabels.find((x) => x[0] === tl)?.[1] ?? tl}
+                              active={sf?.tile === tl}
+                              onClick={() => updateSurface({ tile: tl })} />
                           ))}
                         </div>
                         <label className="wide upload-btn">
