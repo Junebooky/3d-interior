@@ -103,3 +103,41 @@
 .finish-fixture-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .finish-fixture-section > [hidden] { display: none !important; }
 @media(prefers-reduced-motion:reduce) { .finish-fixture-toggle svg { transition: none; } }
+
+.wallpaper-color-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 16px;
+}
+.wallpaper-color-presets button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  text-align: left;
+}
+.wallpaper-color-presets button i {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid #0000001f;
+}
+.wallpaper-color-presets button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wallpaper-color-presets button[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: #f3f7ff;
+  color: var(--blue);
+}

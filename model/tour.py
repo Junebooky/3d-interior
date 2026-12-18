@@ -860,51 +860,20 @@ for wc_pre, sub_map in wc_parts.items():
 
 
 def build_living_architectural_details():
-    """Add authentic Korean apartment living-room details seen in user's real apartment photos
-    (25f7e17e.jpg & c1b25151.jpg) without changing any JSON room/furniture coordinates:
-    1) Porcelain travertine 5x4 stone art-wall cladding on living side of TV wall (suite-w.segment1)
+    """Add authentic Korean apartment living-room details (keeping default silk wallpaper on living & kitchen walls):
+    1) Discreet power outlet on living TV wall (suite-w.segment1)
     2) Recessed coffered tray ceiling (우물천장) & flush mini LED downlights
-    3) Subtle wallpad touchscreen & switch plates on sofa wall + outlet behind TV stand."""
+    3) Subtle wallpad touchscreen & switch plates on sofa wall."""
     ceil_h = house['config']['height'] / 1000.0
-    wall_hex = style.get('wall', '#f8f5ee')
 
-    # 1) Living-room TV Art-Wall (아트월) on suite-w.segment1
+    # 1) Living-room TV wall uses the architectural silk wallpaper directly; keep discreet outlet behind TV stand
     art_w = next((p for p in house['parts'] if p['id'] == 'suite-w.segment1' and p['role'] == 'wall'), None)
     living_r = next((r for r in house['rooms'] if r['id'] == 'living'), None)
     if art_w and living_r:
         sdir = 1.0 if living_r['x'] > art_w['x'] else -1.0
-        face_x = (art_w['x'] + sdir * (art_w['w'] * 0.5)) / 1000.0 + sdir * 0.0018
+        face_x = (art_w['x'] + sdir * (art_w['w'] * 0.5)) / 1000.0
         y0 = (art_w['y'] - art_w['d'] * 0.5) / 1000.0 + 0.004
         y1 = (art_w['y'] + art_w['d'] * 0.5) / 1000.0 - 0.004
-        span_y = y1 - y0
-        cols, rows = 5, 4
-        dy = span_y / cols
-        dz = ceil_h / rows
-        # Subtle warm travertine tone harmonized with user's wall color
-        stone_base = scale_hex(wall_hex, 0.955)
-        grout_m = material(scale_hex(wall_hex, 0.80), 'stone', 0.68)
-        box('living.artwall.grout', face_x - sdir * 0.0008, (y0 + y1) * 0.5, 0.0, 0.0016, span_y, ceil_h, grout_m)
-        for ci in range(cols):
-            for ri in range(rows):
-                tc = scale_hex(stone_base, random.uniform(0.982, 1.018))
-                tmat = material(tc, 'stone', 0.27)
-                cy = y0 + (ci + 0.5) * dy
-                cz = ri * dz + 0.001
-                box(
-                    f'living.artwall.{ci}_{ri}',
-                    face_x,
-                    cy,
-                    cz,
-                    0.0032,
-                    dy - 0.0022,
-                    dz - 0.0022,
-                    tmat,
-                    0.0009,
-                    0,
-                    False,
-                    (ci * 0.73, ri * 0.61),
-                )
-        # Discreet 2-gang white power/coax wall outlet just above TV stand (visible in 25f7e17e.jpg)
         plate_m = material('#f5f5f2', 'painted', 0.30)
         slot_m = material('#22252a', '', 0.55)
         box('living.tv_outlet', face_x + sdir * 0.003, (y0 + y1) * 0.5 + 0.14, 0.355, 0.006, 0.125, 0.078, plate_m, 0.002)

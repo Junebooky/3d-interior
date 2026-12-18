@@ -1253,6 +1253,33 @@ function App({ start, problem }: { start: Project; problem: string }) {
                   </section>
                   </div>}
                   {finishCategory === 'wallpaper' && <div className="finish-category-panel" aria-label="벽지 설정">
+                    <h3>벽지 색상</h3>
+                    <Swatch
+                      name="벽지 색상"
+                      value={st.wall}
+                      set={(v) => change({ wall: v })}
+                    />
+                    <div className="wallpaper-color-presets" role="group" aria-label="벽지 추천 색상">
+                      {([
+                        ['웜 화이트', '#f8f5ee'],
+                        ['퓨어 화이트', '#f6f7f8'],
+                        ['샌드 베이지', '#ede5d8'],
+                        ['그레이지', '#ddd7ce'],
+                        ['라이트 그레이', '#e5e7eb'],
+                        ['세이지 민트', '#dde5de'],
+                      ] as const).map(([label, hex]) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          title={`${label} (${hex})`}
+                          aria-pressed={st.wall.toLowerCase() === hex}
+                          onClick={() => change({ wall: hex })}
+                        >
+                          <i style={{ background: hex }} />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
                     <h3>벽지 질감 · 패턴</h3>
                     <button className="wide" onClick={()=>{change(unify(house,st));toast('부분 벽지를 기본 벽지로 통일했어요.')}}>모든 방 벽지 통일</button>
                     <p>기본 색상과 패턴으로 맞춰요. 타일·아트월과 바닥의 부분 설정은 유지해요.</p>
