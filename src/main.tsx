@@ -1,3 +1,4 @@
+import {useDecorRender} from './useDecorRender.ts'
 import { Styling, type TryStyle } from './Styling.tsx'
 import { styledLayout } from './styling.ts'
 import { Sparkles } from 'lucide-react'
@@ -245,6 +246,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     () => build(config, project.doorWidths, project.mirrored, layout.builtIns),
     [config, project.doorWidths, project.mirrored, layout.builtIns],
   )
+  const decorJob = useDecorRender(project,house)
   const f = items.find((f) => f.id === selected)
   const activeBuiltIn = house.builtIns.find((b) => b.id === selectedBuiltIn)
   const panel = !!titles[tool]
@@ -760,6 +762,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     <main className={panel ? 'with-panel' : ''}>
       {photos && (
         <PhotoTour
+          decorJob={decorJob}
           project={project}
           pin={pt=>commit(revise({vrPins:[...(layout.vrPins??[]),pt]}))}
           close={() => setPhotos(false)}
@@ -950,7 +953,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           <button
             type="button"
             disabled={!!proposed}
-            title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : undefined}
+            title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : decorJob.status || undefined}
             className={vrMode ? 'on' : ''}
             onClick={() => setPhotos(true)}
           >

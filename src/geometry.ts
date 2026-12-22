@@ -1,3 +1,4 @@
+import {decorModel,isDecor} from './decor.ts'
 import { fixtureParts } from './fixtures.ts'
 import { bathBounds } from './finishes.ts'
 import * as T from 'three'
@@ -783,6 +784,7 @@ export function applyFridgeDoors(group: T.Object3D, t: number, maxAngleRad?: num
   }
 }
 export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
+  if(isDecor(f.kind)) return decorModel(f,!!options.renderDetail)
   const root = new T.Group(),
     w = f.w / 1000,
     d = f.d / 1000,

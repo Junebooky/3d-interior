@@ -9,7 +9,7 @@ const arg = process.argv[2]
 const project = arg && arg !== '-' ? parse(readFileSync(arg, 'utf8')) : initial()
 const layout = project.layouts[project.active]
 const house = build(project.config, project.doorWidths, project.mirrored, layout.builtIns)
-const target = 'artifacts/tour'
+const target = process.env.STUDIO_TOUR_OUTPUT || 'artifacts/tour'
 mkdirSync(target, { recursive: true })
 const save = (name: string, data: unknown) =>
   writeFileSync(target + '/' + name + '.json', JSON.stringify(data))

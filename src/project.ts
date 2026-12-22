@@ -1,3 +1,4 @@
+import {decorCatalog, hanging, isDecor} from './decor.ts'
 import { validFixtures, type Fixtures } from './fixture-options.ts'
 import {validSample,validPhoto,targets,type Sample,type Target} from './samples.ts'
 import {validateAsset,validSources,assetKey,type Asset,type Sources} from './assets.ts'
@@ -49,6 +50,7 @@ export const catalog = [
   ['homeLiftTable', '우리집 리프트업 테이블', 1200, 540, 372, '#d9c5aa', 7250, 5400, 0],
   ['homeUmbrellaStand', '우리집 우산꽂이', 220, 220, 860, '#2d3138', 830, 2980, 0],
   ['homeFloorLamp', '우리집 간접조명등', 360, 360, 1580, '#f3dfbe', 5750, 7650, 0],
+  ...decorCatalog,
 ] as const
 export type Kind = (typeof catalog)[number][0]
 export const isFridge = (kind: Kind) => kind === 'fridge' || kind === 'homeFridge'
@@ -177,11 +179,12 @@ export function create(kind: Kind): Item {
     x,
     y,
     a,
+    ...(isDecor(kind) && hanging[kind] ? {z:hanging[kind]} : {}),
     ...(kind === 'homeTv' ? { z: 920 } : kind === 'homeSpeaker' ? { z: 340 } : {}),
     brand: '',
     price: 0,
     url: '',
-    material:
+    material: isDecor(kind) ? (kind === "entrySlider" || kind === "haloMirror" ? "금속" : kind === "oakScreen" ? "우드" : "혼합") :
       isFridge(kind) ||
       [
         'washer',

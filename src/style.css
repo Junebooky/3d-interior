@@ -500,6 +500,7 @@ input[type='range'] {
 }
 .columns,
 .catalog,
+.decor-catalog,
 .home-catalog,
 .gaps {
   display: grid;
@@ -507,6 +508,7 @@ input[type='range'] {
 }
 .two,
 .catalog,
+.decor-catalog,
 .home-catalog {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -579,6 +581,7 @@ input[type='range'] {
   border-radius: 9px;
 }
 .catalog button,
+.decor-catalog button,
 .home-catalog button,
 .sample {
   display: flex;
@@ -591,19 +594,23 @@ input[type='range'] {
   font-size: 12px;
 }
 .catalog button,
+.decor-catalog button,
 .home-catalog button {
   cursor: grab;
 }
+.decor-catalog button,
 .home-catalog button {
   background: #fafcff;
   border-color: #d6e2f8;
 }
 .catalog button:hover,
+.decor-catalog button:hover,
 .home-catalog button:hover {
   background: #f1f6ff;
   border-color: #adc6fa;
 }
 .catalog svg,
+.decor-catalog svg,
 .home-catalog svg {
   width: 32px;
   height: 32px;
@@ -1040,4 +1047,15 @@ button.primary {
   height: 18px;
   background: #dde2ea;
   margin: 0 3px;
+}
+.decor-catalog svg.decorIcon {
+  width: 84px;
+  height: 66px;
+  margin: 0 0 4px;
+  stroke-width: initial;
+}
+.decor-catalog button {
+  background: #fbfaf6;
+  border-color: #e8e4db;
+  padding: 12px 4px;
 }

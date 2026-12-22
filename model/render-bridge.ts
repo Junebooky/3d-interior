@@ -226,6 +226,7 @@ export function tourRenderBridge(): Plugin {
           return
         }
         busy = true
+        let scratch: string | undefined
         try {
           const payload = await readJsonBody(req)
           const project = parse(JSON.stringify(payload.project))
@@ -244,7 +245,9 @@ export function tourRenderBridge(): Plugin {
           const width = quality === '8k' ? 8192 : quality === '4k' ? 4096 : 2048
           const samples = quality === '8k' ? 256 : quality === '4k' ? 128 : 32
 
-          const tourDir = resolve('artifacts/tour')
+          // Background previews must never delete the manually produced station files.
+          if(payload.decorPreview===true) scratch=mkdtempSync(resolve(tmpdir(),'home-decor-'))
+          const tourDir = scratch ?? resolve('artifacts/tour')
           mkdirSync(tourDir, { recursive: true })
           const reqPath = resolve(tourDir, 'live-request.json')
           writeFileSync(reqPath, JSON.stringify(project))
@@ -257,7 +260,7 @@ export function tourRenderBridge(): Plugin {
           }
 
           progress = { done: 0, total: targetZones.length, currentZone: targetZones[0] }
-          await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height), targetZones.join(',')])
+          await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height), targetZones.join(',')], {env:{...process.env,STUDIO_TOUR_OUTPUT:tourDir}})
 
           const poll = setInterval(() => {
             const doneCount = targetZones.filter((z) => existsSync(resolve(tourDir, `${z}.png`))).length
@@ -267,6 +270,7 @@ export function tourRenderBridge(): Plugin {
 
           try {
             await runBlender(blenderPath, {
+              STUDIO_TOUR_OUTPUT: tourDir,
               WIDTH: String(width),
               SAMPLES: String(samples),
               DENOISE: '1',
@@ -285,6 +289,7 @@ export function tourRenderBridge(): Plugin {
             if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(stationRoom(z))) {
               progress = { done: results.length, total: targetZones.length, currentZone: z }
               await runBlender(blenderPath, {
+                STUDIO_TOUR_OUTPUT: tourDir,
                 WIDTH: String(width),
                 ROOM: z,
                 OUTLOOK: '1',
@@ -306,6 +311,7 @@ export function tourRenderBridge(): Plugin {
           sendJson(res, 500, { ok: false, error: (err as Error).message || '렌더링 중 오류가 발생했어요.' })
         } finally {
           busy = false
+          if(scratch)rmSync(scratch,{recursive:true,force:true})
           progress = { done: 0, total: 0, currentZone: '' }
         }
         return

@@ -15,7 +15,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent
 studio_dir = os.getenv('HOME_STUDIO_CATALOG_INPUT')
-out = Path(studio_dir) if studio_dir else root.parent / 'artifacts/tour'
+out = Path(studio_dir) if studio_dir else Path(os.getenv('STUDIO_TOUR_OUTPUT') or root.parent / 'artifacts/tour')
 studio = json.loads((out / 'studio.json').read_text()) if studio_dir else None
 load = lambda name: json.loads((out / (name + '.json')).read_text())
 house, shots, items = load('shell'), load('camera')['cameras'], load('furniture')
@@ -424,6 +424,10 @@ def material(c, kind='', rough=0.55, metal=0, alpha=1, glow=0, local_coords=Fals
     if kind == 'leather':
         shader.inputs['Coat Weight'].default_value = 0.18
         shader.inputs['Coat Roughness'].default_value = 0.30
+    if kind == 'foliage':
+        shader.inputs['Subsurface Weight'].default_value = 0.12
+        shader.inputs['Subsurface Scale'].default_value = 0.001
+        shader.inputs['Coat Weight'].default_value = 0.12
     if kind == 'cloth':
         shader.inputs['Sheen Weight'].default_value = 0.36
     if kind == 'rug':

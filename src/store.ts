@@ -85,3 +85,4 @@ export function persist(p: Project) {
   queue = write.catch(() => {})
   return write
 }
+export const decorKey = (layout: string, z: string) => 'studio-decor-v1:' + layout + ':' + z

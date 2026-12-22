@@ -1,9 +1,10 @@
+import { isDecor } from './decor.ts'
 import { TourPosition } from './TourPosition.tsx'
 import { capture360, reference } from './tour-reference.ts'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Viewer, EquirectangularAdapter } from '@photo-sphere-viewer/core'
 import '@photo-sphere-viewer/core/index.css'
-import { readTour, saveTour } from './store.ts'
+import { decorKey, readTour, saveTour } from './store.ts'
 import {
   ArrowLeft,
   ArrowUp,
@@ -37,7 +38,7 @@ const original: Partial<Record<StationId, string>> = { living, kitchen }
 const rad = Math.PI / 180
 type Camera = TourCamera
 type RenderCapture={revision:string;camera:Camera;plan:MapPlan}
-type RenderResult={id:StationId;width:number;dataUrl:string;capture:RenderCapture}
+export type RenderResult={id:StationId;width:number;dataUrl:string;capture:RenderCapture}
 function floorPlan(h: House) {
   return {
     w: h.w,
@@ -46,7 +47,7 @@ function floorPlan(h: House) {
     parts: h.parts.filter((p) => p.role === 'wall' || p.role === 'frame'),
   }
 }
-type Capture = {
+export type Capture = {
   plan: ReturnType<typeof floorPlan>
   camera: Camera
   rev: string
@@ -95,7 +96,7 @@ function thumbnail(img: HTMLImageElement, yaw: number) {
     )
   return c.toDataURL('image/jpeg', 0.82)
 }
-function dataUrlToBlob(dataUrl: string) {
+export function dataUrlToBlob(dataUrl: string) {
   const [header, body] = dataUrl.split(',')
   const mime = header.match(/data:([^;]+)/)?.[1] ?? 'image/jpeg'
   const bin = atob(body)
@@ -103,18 +104,20 @@ function dataUrlToBlob(dataUrl: string) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return new Blob([bytes], { type: mime })
 }
-async function blobToCapture(
+export async function blobToCapture(
   blob: Blob,
   width: number,
   project: Project,
   point: Camera,
   meta?: RenderCapture,
+  verify4k=false,
 ): Promise<Capture> {
   const url = URL.createObjectURL(blob)
   try {
     const img = new Image()
     img.src = url
     await img.decode()
+    if(verify4k && (img.naturalWidth!==4096||img.naturalHeight!==2048))throw Error("4K 파노라마 규격을 확인하세요.")
     return {
       plan: meta?.plan ?? floorPlan(
         build(
@@ -201,12 +204,14 @@ function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:
     label={stationName(point.id)} note={stale?'촬영 당시 도면':'촬영 지점 이동'} />
 }
 export function PhotoTour({
+  decorJob,
   project,
   pin,
   close,
   live,
 }: {
   project: Project
+  decorJob:{generation:number;status:string}
   pin:(point:{room:string;x:number;y:number})=>void
   close: () => void
   live: (id: Zone, headset: boolean, station?: {x:number;y:number;yaw:number}) => void
@@ -256,7 +261,21 @@ export function PhotoTour({
     const cap=entries[z]?.candidate
     return detail(z)&&cap?.rev===rev&&cap.source==='blender'?cap:undefined
   }
-  const localArtifact = candidateFor(id) ?? ((rev !== base.revision || !original[id]) ? artifactShots[id] : undefined)
+  const [decorShots, setDecorShots] = useState<Partial<Record<StationId,Capture>>>({})
+  const decorShot=decorShots[id]?.rev===rev?decorShots[id]:undefined
+  useEffect(()=>{
+    if(!layout.items.some(f=>isDecor(f.kind)))return
+    let active=true
+    Promise.all(zones.map(async z=>[z,await readTour<Capture>(decorKey(layout.id ?? String(project.active),z))] as const))
+      .then(rows=>{if(active)setDecorShots(Object.fromEntries(rows.filter(([,c])=>c?.rev===rev)))})
+      .catch(()=>{})
+    return ()=>{active=false}
+  },[layout,rev,decorJob.generation])
+  const artifactFor = (z:StationId) => candidateFor(z)
+    ?? (artifactShots[z]?.rev===rev && (rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
+    ?? (decorShots[z]?.rev===rev ? decorShots[z] : undefined)
+    ?? ((rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
+  const localArtifact = artifactFor(id)
   // Revision changes mark a photograph stale; they must never replace an approved image.
   const activeCapture = draft ?? approved ?? localArtifact ?? (original[id] ? undefined : liveCap)
   const usingLocalArtifact = !draft && !approved && !!localArtifact
@@ -265,12 +284,12 @@ export function PhotoTour({
   const currentPlan = useMemo(()=>floorPlan(build(project.config,project.doorWidths,project.mirrored,layout.builtIns)),[project.config,project.doorWidths,project.mirrored,layout.builtIns])
   const planned=useMemo(()=>tourStations(project,height),[project,height])
   const destinations = useMemo(()=>stationIds.map(z=>{
-    const saved=approvedCapture(entries[z],z)??candidateFor(z)??((rev!==base.revision||!original[z])?artifactShots[z]:undefined)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
+    const saved=approvedCapture(entries[z],z)??artifactFor(z)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
     if(saved)return {camera:saved.camera,plan:saved.plan}
     if(original[z])return {camera:camera(z,project),plan:baseline}
     const cam=planned.find(c=>c.id===z)
     return cam?{camera:cam,plan:currentPlan}:undefined
-  }).filter((v):v is {camera:Camera;plan:ReturnType<typeof floorPlan>}=>!!v),[entries,artifactShots,liveShots,project,rev,height,currentPlan,planned])
+  }).filter((v):v is {camera:Camera;plan:ReturnType<typeof floorPlan>}=>!!v),[entries,decorShots,artifactShots,liveShots,project,rev,height,currentPlan,planned])
   const point = activeCapture?.camera ?? destinations.find(v=>v.camera.id===id)?.camera ?? camera(stationRoom(id),project)
   const primaryLink = point.links[0] ?? (id === 'living' ? 'kitchen' : 'living')
   const plan = activeCapture?.plan ?? (original[id] ? baseline : currentPlan)
@@ -290,7 +309,7 @@ export function PhotoTour({
   const adjKey = `${rev}:${primaryLink}:${height}`
   const adjCap =
     approvedCapture(entries[primaryLink], primaryLink) ??
-    ((rev !== base.revision || !original[primaryLink]) ? artifactShots[primaryLink] : undefined) ??
+    artifactFor(primaryLink) ??
     (original[primaryLink] ? undefined : liveShots[adjKey])
   const adjacent = useImage(original[primaryLink], adjCap)
   const needAutoLive =
@@ -739,7 +758,7 @@ export function PhotoTour({
               </button>
               <div>
                 <strong>{stationName(id)}</strong>
-                <span>{renderMsg || headingStatus}</span>
+                <span>{renderMsg || (decorShot && approved && stale ? '소품 4K 준비 완료 · 이미지 관리에서 검토' : decorJob.status && !decorShot && !compareMode && !draft && !decorJob.status.endsWith('완료') ? decorJob.status : headingStatus)}</span>
               </div>
             </div>
             <div className="tourTools tourGlass">
@@ -795,7 +814,7 @@ export function PhotoTour({
             )}
             {!draft&&!settings&&!compareMode&&roomStations.length>0&&<div className="tourStations tourGlass" role="group" aria-label="공간 내 촬영 지점">
               <button disabled={loading||saving||blenderBusy||!loaded||!planned.some(c=>c.id===roomId)} onClick={()=>{warn('');position(true)}}>＋ 시점 추가<small>5 cm 단위</small></button>
-              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)||original[c.id]?'등록 이미지':candidateFor(c.id)||artifactShots[c.id]?'Blender':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
+              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)?'등록 이미지':artifactFor(c.id)?'Blender':original[c.id]?'등록 이미지':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
             </div>}
             {!draft&&!settings&&compareMode&&compared&&<div className="tourCompare tourGlass" role="group" aria-label="동일 시점 비교">
               <button disabled={loading} aria-pressed={compareSide==='before'} onClick={()=>switchComparison('before')}>기준 이미지</button>
@@ -808,7 +827,7 @@ export function PhotoTour({
                   {zones.map((z) => {
                     const thumb =
                       approvedCapture(entries[z], z)?.thumbnail ??
-                      (rev !== base.revision ? artifactShots[z]?.thumbnail : undefined) ??
+                      artifactFor(z)?.thumbnail ??
                       original[z] ?? artifactShots[z]?.thumbnail ??
                       liveShots[`${rev}:${z}:${height}`]?.thumbnail
                     return (
@@ -973,6 +992,11 @@ export function PhotoTour({
                     }}
                   />
                 </label>
+                {decorShot && (
+                  <button disabled={saving||blenderBusy} onClick={()=>{preview(decorShot);edit(false);warn('')}}>
+                    <Sparkles/> 소품 반영본 검토 (4K)
+                  </button>
+                )}
                 {entry?.candidate && (
                   <button
                     disabled={saving || blenderBusy}

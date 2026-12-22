@@ -39,6 +39,14 @@ export function suggest(a: Asset, data: Result) {
     .join('\n')
     .replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
   const aliases = [
+    [/올리브.*(나무|화분)|olive tree/i, 'oliveTree'],
+    [/화분|극락조|potted plant/i, 'strelitzia'],
+    [/화병|꽃병|vase/i, 'budVase'],
+    [/산수화|풍경화/, 'mistPrint'],
+    [/액자|미술작품|framed art/i, 'archPrint'],
+    [/원형 거울|round mirror/i, 'haloMirror'],
+    [/중문|sliding door/i, 'entrySlider'],
+    [/루버|파티션|room divider/i, 'oakScreen'],
     [/소파|쇼파|sofa|couch/i, 'sofa'],
     [/냉장고|fridge|refrigerator/i, 'fridge'],
     [/옷장|wardrobe/i, 'closet'],

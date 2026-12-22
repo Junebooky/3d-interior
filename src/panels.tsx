@@ -1,3 +1,5 @@
+import {DecorIcon} from './DecorIcon.tsx'
+import {isDecor, type DecorKind} from './decor.ts'
 import {AssetStudio} from './AssetStudio.tsx'
 import type {Asset} from './assets.ts'
 import { useState } from 'react'
@@ -135,7 +137,7 @@ export function Swatch({ name, value, set }: { name: string; value: string; set:
     </label>
   )
 }
-const iconMap: Record<Kind, typeof Box> = {
+const iconMap: Record<Exclude<Kind,DecorKind>, typeof Box> = {
   sofa: Sofa,
   bed: BedDouble,
   fridge: Refrigerator,
@@ -174,9 +176,12 @@ const iconMap: Record<Kind, typeof Box> = {
   homeUmbrellaStand: Box,
   homeFloorLamp: Lamp,
 }
-const furnitureCategories = ["소파","냉장고","침대","테이블·의자","책상·모니터","TV·오디오","옷장·수납장","세탁·건조","생활가전","조명","커튼·러그","생활용품","직접 만들기"] as const
+const furnitureCategories = ["화분·오브제","미술작품·거울","중문·파티션","소파","냉장고","침대","테이블·의자","책상·모니터","TV·오디오","옷장·수납장","세탁·건조","생활가전","조명","커튼·러그","생활용품","직접 만들기"] as const
 type FurnitureCategory = (typeof furnitureCategories)[number]
 const categoryByKind: Record<Kind, FurnitureCategory> = {
+  strelitzia:'화분·오브제', oliveTree:'화분·오브제', budVase:'화분·오브제',
+  archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울',
+  entrySlider:'중문·파티션', oakScreen:'중문·파티션',
   sofa: '소파',
   homeSofa: '소파',
   fridge: '냉장고',
@@ -223,11 +228,16 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
   const searchable = (value: string) => value.toLocaleLowerCase('ko-KR').replace(/\s/g, '')
   const matched = catalog.filter(([k, name]) =>
     (!category || categoryByKind[k] === category) &&
-    searchable(name + ' ' + categoryByKind[k]).includes(searchable(needle)),
+    searchable(name + ' ' + categoryByKind[k] + (isDecor(k) ? ' 소품 인테리어 ' + ({
+      strelitzia:'식물 플랜테리어', oliveTree:'식물 플랜테리어', budVase:'꽃병',
+      archPrint:'그림 아트 포스터', mistPrint:'그림 아트 포스터', haloMirror:'미러',
+      entrySlider:'현관 유리문 슬라이딩', oakScreen:'가벽 칸막이'
+    })[k] : '')).includes(searchable(needle)),
   )
   const visible=(a:Asset)=>(!category||categoryByKind[a.kind]===category)&&searchable(a.name+a.brand+categoryByKind[a.kind]).includes(searchable(needle))
   const homeItems = matched.filter(([k]) => k.startsWith('home'))
-  const baseItems = matched.filter(([k]) => !k.startsWith('home'))
+  const decorItems = matched.filter(([k]) => isDecor(k))
+  const baseItems = matched.filter(([k]) => !k.startsWith('home') && !isDecor(k))
   const renderGrid = (list: typeof matched, className: string, title: string) => (
     <div className="catalogCollection" role="group" aria-label={title}>
       <h3 className="catalogTitle">{title}<small>{list.length}개</small></h3>
@@ -239,8 +249,8 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
             <div className="catalogGroup" key={name} role="group" aria-label={name}>
               <h4 className="catalogGroupTitle">{name}</h4>
               <div className="catalogGroupGrid">
-                {group.map(([k, name, w, d]) => {
-                  const Icon = iconMap[k]
+                {group.map(([k, name, w, d, , color]) => {
+                  const Icon = isDecor(k) ? Box : iconMap[k]
                   return (
                     <button
                       key={k}
@@ -251,7 +261,7 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
                       }}
                       onClick={() => add(k)}
                     >
-                      {k.startsWith('home') ? <HomeIcon kind={k} /> : <Icon size={28} strokeWidth={1.45} />}
+                      {isDecor(k) ? <DecorIcon kind={k} color={color}/> : k.startsWith('home') ? <HomeIcon kind={k} /> : <Icon size={28} strokeWidth={1.45} />}
                       <b>{name}</b>
                       <small>{w} × {d}</small>
                     </button>
@@ -285,6 +295,7 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
         </select>
       </div>
       <AssetStudio assets={assets} save={save} place={place} visible={visible}/>
+      {decorItems.length > 0 && renderGrid(decorItems, 'decor-catalog', '인테리어 소품')}
       {homeItems.length > 0 && renderGrid(homeItems, 'home-catalog', '우리집 가구')}
       {baseItems.length > 0 && renderGrid(baseItems, 'catalog', '기본 가구')}
       {matched.length === 0 && !assets.some(visible) && (
@@ -718,7 +729,7 @@ export function Detail({
       <section>
         <h3>마감</h3>
         <Swatch name="색상" value={f.color} set={(color) => update({ color })} />
-        <div className="actions">
+        {isDecor(f.kind) ? <p>소품은 부위별 재질을 유지해요. 색상은 화기, 프레임, 루버 또는 작품의 포인트 색에 적용돼요.</p> : <div className="actions">
           {['패브릭', '가죽', '우드', '금속'].map((material) => (
             <button
               key={material}
@@ -728,7 +739,7 @@ export function Detail({
               {material}
             </button>
           ))}
-        </div>
+        </div>}
       </section>
       <details>
         <summary>제품 정보와 3D 파일</summary>
