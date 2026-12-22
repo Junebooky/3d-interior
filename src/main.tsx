@@ -427,7 +427,8 @@ function App({ start, problem, cloud, enterCloud, leaveCloud }: {
     if (!canSave && !manual) return
     const revision = ++saveRevision.current
     setStatus('저장 중')
-    (cloud ? cloud.persist(p) : persist(p))
+    const saving = cloud ? cloud.persist(p) : persist(p)
+    saving
       .then(() => {
         if (revision !== saveRevision.current) return
         savedProject.current = p
