@@ -1,3 +1,4 @@
+import { TourPosition } from './TourPosition.tsx'
 import { capture360, reference } from './tour-reference.ts'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Viewer, EquirectangularAdapter } from '@photo-sphere-viewer/core'
@@ -24,7 +25,7 @@ import {
 } from 'lucide-react'
 import { build, type House } from './architecture.ts'
 import { initial, type Project } from './project.ts'
-import { tourShot, tourStations, stationIds, stationRoom, stationName, stationLabel, isStation, comparableViews, revision, zones, zoneNames, type Zone, type StationId, type TourCamera } from './tour-data.ts'
+import { tourShot, tourStations, stationIdsFor, sideStations, stationRoom, stationName, stationLabel, isStation, comparableViews, revision, zones, zoneNames, type Zone, type StationId, type TourCamera } from './tour-data.ts'
 import living from './panoramas/living.jpg?inline'
 import kitchen from './panoramas/kitchen.jpg?inline'
 import base from './panoramas/base.json'
@@ -201,10 +202,12 @@ function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:
 }
 export function PhotoTour({
   project,
+  pin,
   close,
   live,
 }: {
   project: Project
+  pin:(point:{room:string;x:number;y:number})=>void
   close: () => void
   live: (id: Zone, headset: boolean, station?: {x:number;y:number;yaw:number}) => void
 }) {
@@ -215,6 +218,8 @@ export function PhotoTour({
   const [id, room] = useState<StationId>('living'),
     [settings, edit] = useState(false),
     [map, showMap] = useState(true)
+  const [positioning,position]=useState(false)
+  const [request,ask]=useState<StationId>()
   const [loaded, found] = useState(false)
   const [failedLive,setFailedLive]=useState('')
   const [compareMode,setCompareMode]=useState<'candidate'|'previous'|''>('')
@@ -236,13 +241,22 @@ export function PhotoTour({
     [blenderBusy, setBlenderBusy] = useState(false),
     [renderMsg, setRenderMsg] = useState('')
   const layout = project.layouts[project.active],
-    key = (z: StationId) => 'studio-vr-v1:' + layout.id + ':' + z
+    key = (z: StationId) => {
+      const pin=z.includes('-pin-')?layout.vrPins?.[Number(z.split('-')[2])-1]:undefined
+      return 'studio-vr-v1:' + layout.id + ':' + z + (pin?':'+pin.x+':'+pin.y:'')
+    }
   const rev = useMemo(() => revision(project), [project])
+  const stationIds=useMemo(()=>stationIdsFor(project),[project])
+  const detail=(z:StationId)=>z.includes('-pin-') || sideStations.some(v=>v===z)
   const liveKey = `${rev}:${id}:${height}`
   const liveCap = liveShots[liveKey]
   const entry = entries[id]
   const approved = approvedCapture(entry, id)
-  const localArtifact = (rev !== base.revision || !original[id]) ? artifactShots[id] : undefined
+  const candidateFor=(z:StationId)=>{
+    const cap=entries[z]?.candidate
+    return detail(z)&&cap?.rev===rev&&cap.source==='blender'?cap:undefined
+  }
+  const localArtifact = candidateFor(id) ?? ((rev !== base.revision || !original[id]) ? artifactShots[id] : undefined)
   // Revision changes mark a photograph stale; they must never replace an approved image.
   const activeCapture = draft ?? approved ?? localArtifact ?? (original[id] ? undefined : liveCap)
   const usingLocalArtifact = !draft && !approved && !!localArtifact
@@ -251,7 +265,7 @@ export function PhotoTour({
   const currentPlan = useMemo(()=>floorPlan(build(project.config,project.doorWidths,project.mirrored,layout.builtIns)),[project.config,project.doorWidths,project.mirrored,layout.builtIns])
   const planned=useMemo(()=>tourStations(project,height),[project,height])
   const destinations = useMemo(()=>stationIds.map(z=>{
-    const saved=approvedCapture(entries[z],z)??((rev!==base.revision||!original[z])?artifactShots[z]:undefined)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
+    const saved=approvedCapture(entries[z],z)??candidateFor(z)??((rev!==base.revision||!original[z])?artifactShots[z]:undefined)??(original[z]?undefined:liveShots[`${rev}:${z}:${height}`])
     if(saved)return {camera:saved.camera,plan:saved.plan}
     if(original[z])return {camera:camera(z,project),plan:baseline}
     const cam=planned.find(c=>c.id===z)
@@ -263,8 +277,10 @@ export function PhotoTour({
   // Never overlay a station computed for a different floor-plan revision.
   const allCameras=useMemo(()=>destinations.filter(v=>sameMapGeometry(v.plan,plan)).map(v=>v.camera),[destinations,plan])
   const roomId=stationRoom(id)
+  const matches=(c:Camera)=>planned.some(v=>v.id===c.id&&v.x===c.x&&v.y===c.y&&v.height===c.height)
+  const missing=planned.filter(c=>stationRoom(c.id)===roomId&&detail(c.id)&&!approvedCapture(entries[c.id],c.id)&&!candidateFor(c.id)&&!artifactShots[c.id]).map(c=>c.id)
   const roomStations=destinations.filter(v=>stationRoom(v.camera.id)===roomId)
-  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link))
+  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link)&&(!detail(link)||!!approvedCapture(entries[link],link)||!!artifactShots[link]||!!candidateFor(link)))
   const alternative=compareMode==='candidate'?entry?.candidate:compareMode==='previous'?entry?.previous:undefined
   const canCompare=(c?:Capture)=>!!c&&c.image!==activeCapture?.image&&!!(activeCapture||original[id])&&comparableViews(point,c.camera)&&sameMapGeometry(plan,c.plan)
   const compared=canCompare(alternative)?alternative:undefined
@@ -288,11 +304,16 @@ export function PhotoTour({
 
   // Retain the last requested destination while the panorama is crossfading.
   const queued = useRef<StationId | null>(null)
-  const go = (next: StationId) => {
+  const go = (next: StationId, previewOnly=false) => {
     if (saving || blenderBusy || draft) return
     if(!destinations.some(v=>v.camera.id===next))return
     if (loading) {
       queued.current = next
+      return
+    }
+    if (next!==id && detail(next) && !previewOnly && !approvedCapture(entries[next],next) && !candidateFor(next) && !artifactShots[next]){
+      warn('')
+      ask(next)
       return
     }
     if (next === id) {
@@ -300,7 +321,9 @@ export function PhotoTour({
       viewer.current?.rotate({ yaw: point.yaw * rad, pitch: point.pitch * rad })
       return
     }
-    setCompareMode('');setCompareSide('before');preserveView.current=null
+    setCompareMode('');setCompareSide('before')
+    const v=viewer.current
+    preserveView.current=next.includes('-pin-')&&stationRoom(next)===roomId&&v?{...v.getPosition(),zoom:v.getZoomLevel()}:null
     edit(false)
     warn('')
     wait(true)
@@ -357,6 +380,8 @@ export function PhotoTour({
           const loadedCaps: Partial<Record<StationId, Capture>> = {}
           for (const item of data.results) {
             try {
+              if(!isStation(item.id)||!item.capture?.camera)continue
+              if(detail(item.id)&&(!matches(item.capture.camera)||item.capture.revision!==rev))continue
               const blob = dataUrlToBlob(item.dataUrl)
               if(!item.capture||item.capture.camera.id!==item.id)continue
               const cap = await blobToCapture(blob, item.width, project, item.capture.camera,item.capture)
@@ -539,6 +564,7 @@ export function PhotoTour({
       if (!resp.ok || !json.ok || !json.results?.length) {
         throw new Error(json.error || 'Blender 렌더링 결과를 받지 못했어요.')
       }
+      if(json.results.length!==targetZones.length||!targetZones.every(z=>json.results!.some(r=>r.id===z&&r.capture?.camera.id===z&&r.capture.revision===rev&&(!detail(z)||matches(r.capture.camera)))))throw Error('요청한 시점과 렌더링 결과가 달라 저장하지 않았어요.')
       const nextEntries: Partial<Record<StationId, Entry>> = { ...entries }
       const nextArtifacts: Partial<Record<StationId, Capture>> = { ...artifactShots }
       for (const item of json.results) {
@@ -552,7 +578,14 @@ export function PhotoTour({
       }
       update(nextEntries)
       setArtifactShots(nextArtifacts)
-      edit(true)
+      if(request && targetZones.includes(request)){
+        wait(true)
+        const v=viewer.current
+        if(request.includes('-pin-')&&v)preserveView.current={...v.getPosition(),zoom:v.getZoomLevel()}
+        room(request)
+        ask(undefined)
+        edit(false)
+      }else edit(true)
       preview(undefined)
       warn('참고 렌더를 저장했어요. 기존 VR 이미지는 그대로 유지됩니다.')
     } catch (err) {
@@ -614,13 +647,72 @@ export function PhotoTour({
       aria-label="실사 VR"
       onCancel={(e) => {
         e.preventDefault()
-        if (settings || draft || compareMode) reset()
+        if(positioning||request){position(false);ask(undefined)}
+        else if (settings || draft || compareMode) reset()
         else exit()
       }}
     >
       <div className="tourFrame" aria-busy={loading || needAutoLive}>
         <div className="tourImage" ref={host} />
-
+        {positioning && (
+          <div className="tourPinShade">
+            <TourPosition
+              project={project}
+              start={planned.find((c) => c.id === id) ?? tourShot(project, roomId, height)}
+              cameras={planned}
+              close={() => position(false)}
+              save={(pt) => {
+                const next = roomId + '-pin-' + ((layout.vrPins?.length ?? 0) + 1)
+                if (!isStation(next)) return
+                pin({ ...pt, room: roomId })
+                position(false)
+                ask(next)
+              }}
+            />
+          </div>
+        )}
+        {request && (
+          <div className="tourPinShade">
+            <section className="tourPinCard tourGlass" aria-label="새 시점 보기">
+              <header>
+                <strong>{stationName(request)}</strong>
+                <button aria-label="새 시점 닫기" onClick={() => ask(undefined)}>
+                  <X />
+                </button>
+              </header>
+              <p>아직 이 위치의 실사 이미지가 없어요. 현재 시안의 가구와 마감을 그대로 촬영해요.</p>
+              {blenderOk ? (
+                <>
+                  {(['4k', '8k'] as const).map((q) => (
+                    <button
+                      key={q}
+                      className={q === '4k' ? 'pinPrimary' : ''}
+                      disabled={blenderBusy}
+                      onClick={() => void runBlenderRender([request], q)}
+                    >
+                      Blender 실사 렌더 · {q.toUpperCase()}
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <p>
+                  실사 촬영은 Blender가 설치된 로컬 편집기에서 가능해요. 미리보기의 이미지 관리에서
+                  파노라마를 직접 등록할 수도 있어요.
+                </p>
+              )}
+              <button
+                disabled={blenderBusy}
+                onClick={() => {
+                  ask(undefined)
+                  go(request, true)
+                }}
+              >
+                임시 3D로 위치 확인
+              </button>
+              <p role="status">{renderMsg || notice}</p>
+            </section>
+          </div>
+        )}
         {!loading &&
           !broken &&
           !draft &&
@@ -701,8 +793,9 @@ export function PhotoTour({
               <PhotoNavigationMap viewer={viewer} point={point} plan={plan} cameras={allCameras}
                 onSelect={go} disabled={loading||saving||blenderBusy||!loaded} stale={stale}/>
             )}
-            {!draft&&!settings&&!compareMode&&roomStations.length>1&&<div className="tourStations tourGlass" role="group" aria-label="공간 내 촬영 지점">
-              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)||original[c.id]||artifactShots[c.id]?'등록 이미지':'3D 미리보기'}</small></button>)}
+            {!draft&&!settings&&!compareMode&&roomStations.length>0&&<div className="tourStations tourGlass" role="group" aria-label="공간 내 촬영 지점">
+              <button disabled={loading||saving||blenderBusy||!loaded||!planned.some(c=>c.id===roomId)} onClick={()=>{warn('');position(true)}}>＋ 시점 추가<small>5 cm 단위</small></button>
+              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)||original[c.id]?'등록 이미지':candidateFor(c.id)||artifactShots[c.id]?'Blender':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
             </div>}
             {!draft&&!settings&&compareMode&&compared&&<div className="tourCompare tourGlass" role="group" aria-label="동일 시점 비교">
               <button disabled={loading} aria-pressed={compareSide==='before'} onClick={()=>switchComparison('before')}>기준 이미지</button>
@@ -805,6 +898,11 @@ export function PhotoTour({
                       <Sparkles />
                       기본 7개 공간 Blender 참고 렌더 (4K)
                     </button>
+                    {missing.length > 0 && (
+                      <button disabled={saving || blenderBusy} onClick={() => runBlenderRender(missing, '4k')}>
+                        <Sparkles /> 새 시점만 실사 렌더 (4K) · {missing.length}곳
+                      </button>
+                    )}
                     {planned.filter(c=>stationRoom(c.id)===roomId).length>1&&<button disabled={saving||blenderBusy} onClick={()=>runBlenderRender(planned.filter(c=>stationRoom(c.id)===roomId).map(c=>c.id),'4k')}><Sparkles/> 이 공간의 촬영 지점 렌더 (4K)</button>}
                   </>
                 )}

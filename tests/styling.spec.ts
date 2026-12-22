@@ -1,0 +1,40 @@
+import { test, expect } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+
+test('style previews only modify a new layout and leave furniture and VR sources intact', async ({
+  page: p,
+}) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  const b = (name: string) => p.getByRole('button', { name, exact: true }).first()
+  await p.goto('/')
+  await expect(p.locator('.status')).toHaveText('저장됨')
+  await b('우리 집').click()
+  await p.locator('button.card').nth(1).click()
+  await b('스타일링').click()
+  await expect(p.locator('.styleGrid button')).toHaveCount(6)
+  await p.getByLabel('분석 공간').selectOption('master')
+  await p.getByText('공간별 제안과 계산 기준').click()
+  await expect(p.locator('.stylist')).toContainText('수직 수납')
+  await p.getByText('공간별 제안과 계산 기준').click()
+  await b('모던 월넛').click()
+  await expect(b('실사 VR')).toBeDisabled()
+  await b('원본').click()
+  await expect(b('실사 VR')).toBeEnabled()
+  await b('미리보기').click()
+  await p.screenshot({ path: 'test-results/style-check.png' })
+  await b('새 시안으로 저장').click()
+  await expect(p.locator('.variants')).toContainText('모던 월넛')
+  await expect(p.locator('.status')).toHaveText('저장됨')
+  await p.reload()
+  await expect(p.locator('.variants')).toContainText('모던 월넛')
+  await b('저장').click()
+  const download = p.waitForEvent('download')
+  await b('모든 시안 내보내기').click()
+  const data = JSON.parse(readFileSync(await (await download).path(), 'utf8'))
+  expect(data.layouts).toHaveLength(3)
+  expect(data.layouts[1].items).toEqual(data.layouts[2].items)
+  expect(data.layouts[1].id).not.toBe(data.layouts[2].id)
+  expect(data.layouts[1].style.oak).not.toBe(data.layouts[2].style.oak)
+  expect(errors).toEqual([])
+})

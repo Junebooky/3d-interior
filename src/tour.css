@@ -358,3 +358,14 @@ dialog.photoTour {
   .tourStations {bottom:74px;}
   .tourStations button small {display:none;}
 }
+.tourPinShade{position:absolute;inset:0;z-index:12;display:grid;place-items:center;background:#141c2938;padding:12px}
+.photoTour .tourPinCard{background:#192334ed;color:white;padding:16px;width:min(332px,92vw);max-height:90dvh;overflow:auto;box-sizing:border-box}
+.tourPinCard header,.pinSteps{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.photoTour .tourPinCard header button{padding:6px}
+.tourPinCard>svg{display:block;width:100%;height:min(26dvh,210px);cursor:crosshair;margin:10px auto;background:#303c4c;border-radius:10px}
+.tourPinCard p{font-size:12px;color:#e1e8f5;margin:8px 0;line-height:1.6}
+.photoTour .pinSteps button{flex:1;padding:10px 4px;justify-content:center;display:flex}
+.photoTour .pinSteps button[aria-pressed=true],.photoTour .pinPrimary{background:white;color:#17365e}
+.photoTour .tourPinCard>button{width:100%;margin-top:7px;border:1px solid #ffffff32}
+.photoTour .tourPinCard button:disabled{opacity:.45}
+.photoTour .tourStations button:first-child{position:sticky;left:0;z-index:1;background:#263548;color:#fff}

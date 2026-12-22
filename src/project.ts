@@ -225,6 +225,8 @@ export function create(kind: Kind): Item {
 export const briefKeys = ['wall','floor','paper','note','wallRate','floorRate','extra'] as const
 export type Brief = Partial<Record<typeof briefKeys[number],string>>
 export type Layout = {
+  // Camera metadata only. Stored in plan mm, excluded from the scene fingerprint.
+  vrPins?: {room:string;x:number;y:number}[]
   assigned?: Partial<Record<Target,string>>
   brief?: Brief
   id?: string
@@ -256,6 +258,7 @@ export function flipProject(p: Project): Project {
     mirrored: !p.mirrored,
     layouts: p.layouts.map((layout) => ({
       ...layout,
+      ...(layout.vrPins ? {vrPins:layout.vrPins.map(p=>({...p,x:width-p.x}))}:{}),
       items: layout.items.map((f) => reflectItem(f, width)),
       ...(layout.builtIns
         ? {
@@ -354,6 +357,9 @@ export function parse(input: string): Project {
   for (const l of p.layouts) {
     if (typeof l.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(l.id) || layoutIds.has(l.id)) l.id = uid()
     layoutIds.add(l.id)
+    if(l.vrPins!==undefined)check(Array.isArray(l.vrPins)&&l.vrPins.length<=24&&l.vrPins.every(p=>
+      p && ['living','kitchen','master','west','east','bath','ensuite'].includes(p.room)
+      &&[p.x,p.y].every(v=>Number.isSafeInteger(v)&&Math.abs(v)<100000)))
     if(l.assigned !== undefined){
       check(!!l.assigned && typeof l.assigned==='object' && !Array.isArray(l.assigned))
       for(const [k,id] of Object.entries(l.assigned)) check(targets.some(t=>t===k) && !!p.samples?.some(v=>v.target===k && v.id===id))

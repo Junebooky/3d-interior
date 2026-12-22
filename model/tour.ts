@@ -14,7 +14,9 @@ mkdirSync(target, { recursive: true })
 const save = (name: string, data: unknown) =>
   writeFileSync(target + '/' + name + '.json', JSON.stringify(data))
 const height=Number(process.argv[3]??1600)
-const requested=process.argv[4]?.split(',').filter(isStation)
+const rawStations=process.argv[4]?.split(',')
+if(rawStations?.some(id=>!isStation(id)))throw Error('알 수 없는 촬영 지점입니다.')
+const requested=rawStations?.filter(isStation)
 const cameras=requested?.length?tourStations(project,height).filter(c=>requested.includes(c.id)):zones.map(id=>shot(project,id,height))
 if(requested?.length&&cameras.length!==new Set(requested).size)throw Error('일부 촬영 지점을 안전하게 배치할 수 없어요.')
 save('camera', {

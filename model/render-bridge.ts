@@ -2,13 +2,13 @@ import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plugin } from 'vite'
 import { catalog, parse } from '../src/project.ts'
-import { revision, zones as allZones, stationIds, tourStations, type Zone, type StationId, type TourCamera } from '../src/tour-data.ts'
+import { revision, zones as allZones, stationIds, isStation, stationIdsFor, stationRoom, tourStations, type Zone, type StationId, type TourCamera } from '../src/tour-data.ts'
 
 import type { MapPlan } from '../src/map-data.ts'
 
@@ -77,6 +77,7 @@ function runBlender(blenderPath: string, envVars: Record<string, string>) {
       ['-b', '--factory-startup', '--python-exit-code', '1', '-P', 'model/tour.py'],
       { env: { ...process.env, ...envVars } },
     )
+    child.stdout?.resume()
     let stderr = ''
     child.stderr?.on('data', (d) => {
       stderr += String(d)
@@ -198,7 +199,10 @@ export function tourRenderBridge(): Plugin {
           const tourDir=resolve('artifacts/tour')
           const results:{id:StationId;width:number;dataUrl:string;capture:RenderCapture}[]=[]
           // Legacy images stay on disk; without per-image metadata they cannot safely be auto-linked.
-          for(const id of stationIds){
+          const pins=existsSync(tourDir)?readdirSync(tourDir)
+            .filter(file=>file.includes('-pin-')&&file.endsWith('-capture.json'))
+            .map(file=>file.slice(0,-'-capture.json'.length)).filter(isStation):[]
+          for(const id of [...stationIds,...pins]){
             const verified=verifiedCapture(tourDir,id)
             if(!verified)continue
             try {
@@ -225,7 +229,8 @@ export function tourRenderBridge(): Plugin {
         try {
           const payload = await readJsonBody(req)
           const project = parse(JSON.stringify(payload.project))
-          const validSet = new Set<string>(stationIds)
+          const validSet = new Set<string>(stationIdsFor(project))
+          if(payload.zones!==undefined&&(!Array.isArray(payload.zones)||!payload.zones.length||payload.zones.some(z=>!validSet.has(z))))throw Error('촬영 지점을 확인하세요.')
           const requestedZones = Array.isArray(payload.zones)
             ? payload.zones.filter((z): z is StationId => typeof z === 'string' && validSet.has(z))
             : [...allZones]
@@ -277,7 +282,7 @@ export function tourRenderBridge(): Plugin {
             const tourJpg = resolve(tourDir, `${z}-tour.jpg`)
             if (!existsSync(pngPath)) continue
             let dataUrl = await pngToJpegBase64(pngPath, tourJpg, 93)
-            if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(z as Zone)) {
+            if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(stationRoom(z))) {
               progress = { done: results.length, total: targetZones.length, currentZone: z }
               await runBlender(blenderPath, {
                 WIDTH: String(width),

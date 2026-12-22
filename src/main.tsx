@@ -1,3 +1,6 @@
+import { Styling, type TryStyle } from './Styling.tsx'
+import { styledLayout } from './styling.ts'
+import { Sparkles } from 'lucide-react'
 import { FinishOption } from './FinishOption.tsx'
 import { FinishNavigation, type FinishCategory, type BathCategory } from './FinishNavigation.tsx'
 import { fixtureKeys, fixtureTitles, fixtureOptions, fixtureName, type FixtureKey } from './fixture-options.ts'
@@ -91,6 +94,7 @@ const tools = [
   ['lib', '가구', Armchair],
   ['meter', '측정', Ruler],
   ['style', '마감', Palette],
+  ['styling','스타일링',Sparkles],
   ['light', '조명', Sun],
   ['space', '공간', Layers],
   ['config', '치수', Settings2],
@@ -105,6 +109,7 @@ const titles = {
   lib: '가구 둘러보기',
   meter: '',
   style: '인테리어 마감',
+  styling:'우리 집 스타일링',
   light: '조명',
   space: '공간 설정',
   config: '건축 치수',
@@ -247,10 +252,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
     () => items.filter((f) => inspect(f, items, house).issues.length > 0),
     [items, house],
   )
+  const [trial,showTrial]=useState<TryStyle>()
+  useEffect(()=>{showTrial(undefined)},[layout,tool])
+  const proposed=useMemo(()=>tool==='styling'&&trial?styledLayout(layout,trial.palette,trial.scope):undefined,[trial,layout,tool])
   const info: ViewState = {
     house,
     mode,
-    layout,
+    layout:proposed??layout,
     cut,
     lid,
     labels,
@@ -560,9 +568,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const pan = e.button !== 0 || e.metaKey || e.ctrlKey || (e.shiftKey && tool !== 'meter')
     setPanKey(e.metaKey || e.ctrlKey)
     if (pan) setIsPanning(true)
-    const disabled = mode === 'walk' || pan || tool === 'meter' || tool === 'style'
+    const disabled = mode === 'walk' || pan || tool === 'meter' || tool === 'style' || tool==='styling'
     const interactive =
-      !pan && tool !== 'meter' && tool !== 'style' ? v.pickInteractive(start.x, start.y) : null
+      !pan && tool !== 'meter' && tool !== 'style' && tool!=='styling' ? v.pickInteractive(start.x, start.y) : null
     const itemId = disabled || interactive ? '' : v.pick(start.x, start.y)
     const item = items.find((f) => f.id === itemId)
     const hitBuiltIn = !disabled && !interactive && !item ? v.pickBuiltIn(start.x, start.y) : ''
@@ -753,6 +761,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
       {photos && (
         <PhotoTour
           project={project}
+          pin={pt=>commit(revise({vrPins:[...(layout.vrPins??[]),pt]}))}
           close={() => setPhotos(false)}
           live={async (id, headset, station) => {
             setPhotos(false)
@@ -938,7 +947,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
           >
             {residents.woman || residents.man ? '캐릭터 퇴장' : '캐릭터 입장'}
           </button>
-          <button type="button" className={vrMode ? 'on' : ''} onClick={() => setPhotos(true)}>
+          <button
+            type="button"
+            disabled={!!proposed}
+            title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : undefined}
+            className={vrMode ? 'on' : ''}
+            onClick={() => setPhotos(true)}
+          >
             실사 VR
           </button>
         </div>
@@ -1099,6 +1114,29 @@ function App({ start, problem }: { start: Project; problem: string }) {
           </div>
           {tool === 'style' && <FinishNavigation category={finishCategory} bath={bathCategory} onCategory={setFinishCategory} onBath={setBathCategory} />}
           <div className={'body' + (tool === 'style' ? ' finish-body' : '')} ref={tool === 'style' ? finishScroll : undefined}>
+            {tool === 'styling' && (
+              <Styling
+                key={layout.id}
+                layout={layout}
+                house={house}
+                trial={trial}
+                show={showTrial}
+                full={layouts.length >= 50}
+                focus={(id) => choose(id)}
+                save={() => {
+                  if (!trial || !proposed || layouts.length >= 50) return
+                  const name = trial.palette.name + ' · ' + (layouts.length + 1)
+                  commit({
+                    ...project,
+                    active: layouts.length,
+                    layouts: [...layouts, { ...proposed, id: crypto.randomUUID(), name }],
+                  })
+                  showTrial(undefined)
+                  choose()
+                  toast(name + ' 저장 완료 · 원본과 가구를 유지했어요.')
+                }}
+              />
+            )}
             {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
             {tool === 'detail' && f && (
               <Detail

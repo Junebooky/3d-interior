@@ -1,0 +1,159 @@
+.stylist {
+  display: grid;
+  gap: 12px;
+  color: #304055;
+  font-size: 13px;
+}
+.stylist .line {
+  padding: 0;
+}
+.stylist .line select {
+  width: 62%;
+  font-size: 13px;
+}
+.stylist p,
+.stylist small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #59697b;
+  word-break: keep-all;
+  margin: 0;
+}
+.stylist h3 {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.styleMetrics,
+.styleChecks,
+.styleActions > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.styleMetrics,
+.styleActions > div {
+  border-radius: 14px;
+  background: #f2f5f9;
+  padding: 13px 5px;
+}
+.styleMetrics div {
+  flex: 1;
+  text-align: center;
+}
+.styleMetrics div + div {
+  border-left: 1px solid #dfe6ed;
+}
+.styleMetrics b {
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+}
+.stylist details {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.stylist summary {
+  padding: 4px 0;
+  font-size: 13px;
+  color: #35629d;
+}
+.stylist section {
+  margin: 10px 0;
+}
+.stylist section p {
+  margin-top: 3px;
+}
+.styleIssues button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  white-space: normal;
+  color: #8f5125;
+  font-size: 12px;
+  padding: 8px;
+}
+.styleGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.styleGrid button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  border: 1px solid #e4e8ed;
+  background: white;
+  border-radius: 12px;
+  overflow: hidden;
+  padding: 5px 5px 9px;
+  font-size: 12px;
+  color: #384456;
+}
+.styleGrid button[aria-pressed='true'] {
+  border-color: #3774dc;
+  color: #235aba;
+  background: #f4f8ff;
+}
+.styleGrid button span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.styleGrid button .stySwatch {
+  height: 44px;
+  overflow: hidden;
+  border-radius: 8px;
+  gap: 1px;
+}
+.stySwatch i {
+  height: 100%;
+  flex: 1;
+}
+.stySwatch i:first-child {
+  flex: 3;
+}
+.stySwatch i:nth-child(2) {
+  flex: 2;
+}
+.styleChecks label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.styleChecks input {
+  accent-color: var(--blue);
+  margin: 0;
+}
+.styleActions {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 8px 0;
+  display: grid;
+  gap: 8px;
+}
+.styleActions > div {
+  padding: 4px;
+}
+.styleActions > div button {
+  flex: 1;
+  padding: 8px;
+  font-size: 13px;
+  color: #637181;
+  border-radius: 10px;
+}
+.styleActions > div button[aria-pressed='true'] {
+  background: white;
+  box-shadow: 0 1px 5px #26365116;
+  color: #2155ac;
+}
+@media (max-width: 760px) {
+  .tools.glass button {
+    width: min(48px, 13.6vw);
+    padding-inline: 0;
+  }
+}
