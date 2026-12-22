@@ -87,6 +87,8 @@ import { View, type ViewState } from './view.ts'
 import type { Mode } from './geometry.ts'
 import { Architecture, BuiltInDetail, Library, Detail, Swatch, TextField } from './panels.tsx'
 import { load, persist } from './store.ts'
+import { CloudStore, connectCloud, restoreCloud, forgetCloud, cloudConfigured, type CloudStatus } from './cloud-sync.ts'
+import { CloudPanel } from './CloudPanel.tsx'
 import './style.css'
 
 const referenceHome = build()
@@ -195,7 +197,12 @@ const partitionLabels: [BathPartition, string][] = [
   ['brick', '조적 하프월'],
   ['none', '없음'],
 ]
-function App({ start, problem }: { start: Project; problem: string }) {
+function App({ start, problem, cloud, enterCloud, leaveCloud }: {
+  start: Project; problem: string; cloud?: CloudStore
+  enterCloud: (email:string,password:string,project:Project)=>Promise<void>
+  leaveCloud: ()=>void
+}) {
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus>(cloud?.status ?? 'local')
   const [project, setProject] = useState(start),
     past = useRef<Project[]>([]),
     future = useRef<Project[]>([])
@@ -420,7 +427,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     if (!canSave && !manual) return
     const revision = ++saveRevision.current
     setStatus('저장 중')
-    persist(p)
+    (cloud ? cloud.persist(p) : persist(p))
       .then(() => {
         if (revision !== saveRevision.current) return
         savedProject.current = p
@@ -436,6 +443,27 @@ function App({ start, problem }: { start: Project; problem: string }) {
   useLayoutEffect(() => {
     if (!drag.current?.moved) save(project)
   }, [project, canSave])
+  useEffect(() => {
+    if (!cloud) return
+    const unsubscribe = cloud.subscribe(setCloudStatus, (p) => {
+      past.current = []
+      future.current = []
+      setProject(p)
+    })
+    const refresh = () => { if (!drag.current && !document.hidden) void cloud.refresh() }
+    window.addEventListener('online', refresh)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    const interval = window.setInterval(refresh, 30000)
+    void cloud.refresh()
+    return () => {
+      unsubscribe()
+      window.clearInterval(interval)
+      window.removeEventListener('online', refresh)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [cloud])
   useLayoutEffect(() => {
     const node = host.current!
     try {
@@ -804,7 +832,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
         </div>
         <span className="status">
           <CloudCheck />
-          {status === '저장됨' && savedProject.current !== project ? '저장 중' : status}
+          {cloud ? (status === '저장 실패' ? '기기 저장 실패' : cloudStatus === 'synced' ? '동기화 완료' : cloudStatus === 'conflict' ? '동기화 충돌' : cloudStatus === 'pending' ? '클라우드 저장 대기' : cloudStatus === 'offline' ? '기기에 저장됨' : cloudStatus === 'error' ? '동기화 확인 필요' : '동기화 중') : status === '저장됨' && savedProject.current !== project ? '저장 중' : status}
         </span>
         <button className="save" title="저장 및 백업" onClick={() => open('files')}>
           <Download />
@@ -1716,10 +1744,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
             )}
             {tool === 'files' && (
               <>
-                <p>
-                  현재 브라우저에 자동 저장돼요. 다른 기기에서 열거나 브라우저 데이터를 지우기 전에는
-                  JSON으로 보관하세요.
-                </p>
+                <CloudPanel configured={cloudConfigured} cloud={cloud} status={cloudStatus}
+                  project={project} onConnect={enterCloud} onDisconnect={leaveCloud}/>
+                <p>{cloud ? '이 계정의 시안은 기기에 먼저 저장되고 클라우드에 동기화돼요. JSON은 비상용 백업이에요.' : '현재 브라우저에 자동 저장돼요. 클라우드를 연결하면 다른 기기에서도 같은 시안을 사용할 수 있어요.'}</p>
                 <button
                   className="wide primary"
                   onClick={() => {
@@ -1826,6 +1853,33 @@ function App({ start, problem }: { start: Project; problem: string }) {
   )
 }
 const root = createRoot(document.getElementById('root')!)
+function CloudGate({ guest, problem }: {guest:Project;problem:string}) {
+  const [cloud, setCloud] = useState<CloudStore>()
+  const [ready, setReady] = useState(false)
+  const [bootError, setBootError] = useState('')
+  const [local, setLocal] = useState(guest)
+  useEffect(() => {
+    let active=true
+    restoreCloud().then(c=>{if(active)setCloud(c)}).catch(()=>{
+      if(active)setBootError('저장된 클라우드 계정을 확인하지 못했어요. 다시 연결해 주세요. 기존 기기 데이터는 유지됩니다.')
+    }).finally(()=>{if(active)setReady(true)})
+    return ()=>{active=false}
+  },[])
+  async function enter(email:string,password:string,project:Project) {
+    const next=await connectCloud(email,password,project)
+    if(next){setLocal(project);setCloud(next);setBootError('')}
+  }
+  function leave() {
+    if(cloud?.status!=='synced'&&!window.confirm('아직 동기화하지 못한 변경사항은 이 기기의 계정별 캐시에 보관됩니다. 연결을 해제할까요?'))return
+    cloud?.stop()
+    forgetCloud()
+    setCloud(undefined)
+    setBootError('')
+  }
+  if(!ready)return <main style={{padding:24}}>저장한 시안을 불러오는 중…</main>
+  return <App key={cloud?.userId??'local'} start={cloud?.project??local}
+    problem={cloud?'':bootError||problem} cloud={cloud} enterCloud={enter} leaveCloud={leave}/>
+}
 load()
-  .then((p) => root.render(<App start={p} problem="" />))
-  .catch((e) => root.render(<App start={initial()} problem={e.message} />))
+  .then((p) => root.render(<CloudGate guest={p} problem="" />))
+  .catch((e) => root.render(<CloudGate guest={initial()} problem={e.message} />))

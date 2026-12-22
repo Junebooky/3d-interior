@@ -1059,3 +1059,5 @@ button.primary {
   border-color: #e8e4db;
   padding: 12px 4px;
 }
+
+.cloud-panel form{display:grid;gap:10px}.cloud-panel label{display:grid;gap:4px}.cloud-panel input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:9px;background:transparent;color:inherit}.cloud-panel p[role=alert]{color:#b45309}

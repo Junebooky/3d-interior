@@ -1,0 +1,7 @@
+# Home Studio cloud sync
+Uses the existing dating Supabase project, isolated home_studio schema and home-studio-private bucket.
+Set VITE_HOME_STUDIO_SUPABASE_URL and VITE_HOME_STUDIO_SUPABASE_KEY (publishable key only) in .env.local or Vercel. Do not commit .env or private house data.
+The first login on localhost offers to migrate the existing IndexedDB project only if no cloud project exists. If a cloud project exists it loads it without overwriting the guest project. Use the same existing Supabase email/password on all devices. No signup or shared Auth settings changes.
+Cloud saves use an owner-only account cache and optimistic revision checks. If two clients edit the same revision, the second is blocked; both versions can be preserved before resolving. Reconnect/focus refreshes from the cloud; offline pending edits stay in the device cache.
+The private Storage bucket and panorama metadata are provisioned but not yet wired into the panorama viewer or Blender uploader in this change. No existing image/rendering code is changed.
+Before production: run npm run build, npm test, test two browsers (first migration, reconnect, offline, conflicts, logout), confirm authorized access and anonymous denial. Do not enable auto-upload of private VR artifacts until file sizes and consent are checked.
