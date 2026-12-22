@@ -1,3 +1,4 @@
+import {useStudioCloud} from './StudioCloud.tsx'
 import {useDecorRender} from './useDecorRender.ts'
 import { Styling, type TryStyle } from './Styling.tsx'
 import { styledLayout } from './styling.ts'
@@ -745,6 +746,16 @@ function App({ start, problem }: { start: Project; problem: string }) {
     v.sync(info)
     compare(imgs)
   }
+  const sync = useStudioCloud({
+    project, visible:tool==='files',
+    apply:p=>{
+      commit(p)
+      enable(true)
+      choose()
+      if(tool==='files')setTool('files')
+      toast('클라우드 시안을 열었어요. 실행 취소로 이전 상태를 복구할 수 있어요.')
+    }
+  })
   const actionView = (n: number) => view.current?.zoom(n)
   const loadFile = async (file: File) => {
     try {
@@ -808,7 +819,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
         </span>
         <button className="save" title="저장 및 백업" onClick={() => open('files')}>
           <Download />
-          저장
+          {sync.label || '저장'}
         </button>
       </header>
       <div className="stage">
@@ -1714,11 +1725,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 </section>
               </>
             )}
+            {sync.panel}
             {tool === 'files' && (
               <>
                 <p>
-                  현재 브라우저에 자동 저장돼요. 다른 기기에서 열거나 브라우저 데이터를 지우기 전에는
-                  JSON으로 보관하세요.
+                  브라우저에도 자동 저장돼요. JSON 백업은 별도로 보관할 수 있어요.
                 </p>
                 <button
                   className="wide primary"

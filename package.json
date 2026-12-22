@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@photo-sphere-viewer/core": "^5.14.0",
+    "@supabase/supabase-js": "^2.121.0",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^0.544.0",
     "react": "^19.3.1",

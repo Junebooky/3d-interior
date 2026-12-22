@@ -1059,3 +1059,12 @@ button.primary {
   border-color: #e8e4db;
   padding: 12px 4px;
 }
+.studioCloud {
+  margin: 0 0 20px;
+  padding: 15px;
+  background: #f4f7fc;
+  border-radius: 16px;
+}
+.studioCloud :is(input,small) {width:100%;display:block;margin:8px 0;overflow-wrap:anywhere}
+.studioCloud p[role='status'] {margin:8px 0 0;color:#294b7b}
+.studioCloud button {margin:4px 0}

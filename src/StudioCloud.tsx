@@ -1,0 +1,279 @@
+import { useEffect, useRef, useState } from 'react'
+import type { User } from '@supabase/supabase-js'
+import { cloud, decide, fingerprint, push, fetchProject, type Base } from './studioSync.ts'
+import type { Project } from './project.ts'
+
+type Phase = 'off' | 'choose' | 'sync' | 'ready' | 'error'
+export function useStudioCloud({
+  project,
+  apply,
+  visible,
+}: {
+  project: Project
+  apply: (p: Project) => void
+  visible: boolean
+}) {
+  const [user, setUser] = useState<User | null>(null)
+  const [message, info] = useState('')
+  const [phase, setPhase] = useState<Phase>('off')
+  const [remote, setRemote] = useState(0)
+  const [history, list] = useState<number[]>([])
+  const [working, busy] = useState(false)
+  const applyLatest = useRef(apply)
+  applyLatest.current = apply
+  const current = useRef(project)
+  current.current = project
+  const running = useRef(false)
+  const epoch = useRef(0)
+  const owner = user?.id
+  const baseline = useRef<Base | undefined>(undefined)
+  useEffect(() => {
+    const { data } = cloud.auth.onAuthStateChange((_, session) => setUser(session?.user ?? null))
+    return () => data.subscription.unsubscribe()
+  }, [])
+  async function sync(action: 'check' | 'upload' | 'download' | 'restore' = 'check', target = remote) {
+    if (!owner || running.current) return
+    const ticket = epoch.current
+    const live = () => ticket === epoch.current
+    const local = current.current
+    const key = 'studio-sync-base:' + owner
+    running.current = true
+    busy(true)
+    try {
+      const hash = await fingerprint(local)
+      const base = baseline.current
+      const { data, error } = await cloud
+        .from('projects')
+        .select('revision')
+        .eq('user_id', owner)
+        .maybeSingle()
+      if (error) throw error
+      if (!live()) return
+      let rev: number = data?.revision ?? 0
+      setRemote(rev)
+      const choose = () => {
+        setPhase('choose')
+        info(
+          rev
+            ? '두 저장본을 확인하고 사용할 시안을 선택하세요.'
+            : '현재 시안을 이 계정에 처음 저장할까요?',
+        )
+      }
+      if (action !== 'check' && remote !== rev) return choose()
+      const flow = action === 'check' ? decide(base, hash, rev) : action === 'upload' ? 'push' : 'pull'
+      if (flow === 'choose') return choose()
+      let savedHash = hash
+      if (flow === 'push') {
+        if (current.current !== local) return
+        const next = await push(owner, local, rev)
+        if (!live()) return
+        if (!next) {
+          setPhase('error')
+          info('다른 기기에서 먼저 저장했어요. 다시 확인해 주세요.')
+          return
+        }
+        rev = next
+      } else if (flow === 'pull') {
+        const p = await fetchProject(owner, action === 'restore' ? target : rev, action === 'restore')
+        const pulledHash = await fingerprint(p)
+        if (!live()) return
+        if (current.current !== local) return choose()
+        savedHash = action === 'restore' ? '' : pulledHash
+        if (pulledHash !== hash || action === 'restore') applyLatest.current(p)
+      }
+      baseline.current = { hash: savedHash, revision: rev }
+      localStorage.setItem(key, JSON.stringify(baseline.current))
+      localStorage.setItem('studio-sync-owner', owner)
+      setRemote(rev)
+      setPhase('ready')
+      info('동기화 완료 · v' + rev)
+    } catch (e) {
+      if (!live()) return
+      setPhase('error')
+      info(
+        (e as { code?: string })?.code === '23514'
+          ? '시안 용량 또는 형식을 확인하세요. 시안당 최대 5 MB예요.'
+          : '동기화하지 못했어요. 연결과 로그인 상태를 확인하세요.',
+      )
+    } finally {
+      if (live()) {
+        running.current = false
+        busy(false)
+      }
+    }
+  }
+  useEffect(() => {
+    baseline.current = undefined
+    try {
+      if (owner && localStorage.getItem('studio-sync-owner') === owner) {
+        baseline.current = JSON.parse(localStorage.getItem('studio-sync-base:' + owner) ?? 'null')
+      }
+    } catch {}
+    epoch.current++
+    running.current = false
+    busy(false)
+    setRemote(0)
+    list([])
+    setPhase(owner ? 'sync' : 'off')
+    if (owner) {
+      info('클라우드 확인 중')
+      void sync()
+    }
+    return () => {
+      epoch.current++
+    }
+  }, [owner])
+  useEffect(() => {
+    if (!owner || phase !== 'ready') return
+    const check = () => {
+      if (!document.hidden) void sync()
+    }
+    const timer = window.setTimeout(() => void sync(), 1800)
+    const interval = window.setInterval(check, 60000)
+    window.addEventListener('focus', check)
+    window.addEventListener('online', check)
+    return () => {
+      clearTimeout(timer)
+      clearInterval(interval)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('online', check)
+    }
+  }, [project, owner, phase])
+  useEffect(() => {
+    if (!visible || !owner || !remote) return
+    let alive = true
+    void cloud
+      .from('project_history')
+      .select('revision')
+      .eq('user_id', owner)
+      .order('revision', { ascending: false })
+      .limit(5)
+      .then(({ data }) => {
+        if (alive) list(data?.map((v) => v.revision) ?? [])
+      })
+    return () => {
+      alive = false
+    }
+  }, [owner, remote, visible])
+  const label = owner
+    ? phase === 'choose'
+      ? '동기화 확인 필요'
+      : phase === 'error'
+        ? '동기화 중지'
+        : working
+          ? '동기화 중'
+          : '클라우드 v' + remote
+    : ''
+  if (!visible) return { label, panel: null }
+  const panel = (
+    <section className="studioCloud">
+      <h3>기기 간 동기화</h3>
+      {!user ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const fields = new FormData(e.currentTarget)
+            const credentials = {
+              email: String(fields.get('email')).trim(),
+              password: String(fields.get('password')),
+            }
+            const signup = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'signup'
+            busy(true)
+            try {
+              const result = signup
+                ? await cloud.auth.signUp(credentials)
+                : await cloud.auth.signInWithPassword(credentials)
+              info(
+                result.error
+                  ? '이메일과 비밀번호, 가입 인증을 확인하세요.'
+                  : result.data.session
+                    ? '연결 중'
+                    : '메일 인증 후 같은 계정으로 로그인하세요.',
+              )
+            } catch {
+              info('연결을 확인하세요.')
+            } finally {
+              busy(false)
+            }
+          }}
+        >
+          <p>
+            로컬과 웹에서 같은 이메일로 로그인하세요. 시안과 가구, 마감 정보를 동기화해요. VR 이미지는 이
+            기기에 보관해요.
+          </p>
+          <input
+            required
+            name="email"
+            type="email"
+            placeholder="이메일"
+            aria-label="이메일"
+            autoComplete="username"
+          />
+          <input
+            required
+            name="password"
+            type="password"
+            placeholder="비밀번호"
+            aria-label="비밀번호"
+            autoComplete="current-password"
+          />
+          <div className="actions">
+            <button className="primary" disabled={working}>
+              로그인
+            </button>
+            <button disabled={working} value="signup">
+              회원가입
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <small>{user.email}</small>
+          {phase === 'choose' && (
+            <>
+              {remote > 0 && (
+                <button disabled={working} className="wide" onClick={() => void sync('download')}>
+                  클라우드 v{remote} 불러오기
+                </button>
+              )}
+              <button disabled={working} className="wide primary" onClick={() => void sync('upload')}>
+                {remote ? '현재 시안으로 클라우드 갱신' : '현재 시안으로 동기화 시작'}
+              </button>
+            </>
+          )}
+          {phase === 'ready' && history.length > 0 && (
+            <details>
+              <summary>이전 저장본</summary>
+              {history.map((v) => (
+                <button key={v} disabled={working} onClick={() => void sync('restore', v)}>
+                  v{v} 복원
+                </button>
+              ))}
+            </details>
+          )}
+          <div className="actions">
+            <button disabled={working} onClick={() => void sync()}>
+              지금 확인
+            </button>
+            <button
+              disabled={working}
+              onClick={async () => {
+                const { error } = await cloud.auth.signOut({ scope: 'local' })
+                if (error) {
+                  info('로그아웃에 실패했어요. 연결을 확인하세요.')
+                  return
+                }
+                localStorage.removeItem('studio-sync-owner')
+                info('이 기기의 시안은 유지돼요.')
+              }}
+            >
+              로그아웃
+            </button>
+          </div>
+        </>
+      )}
+      <p role="status">{message}</p>
+    </section>
+  )
+  return { panel, label }
+}
