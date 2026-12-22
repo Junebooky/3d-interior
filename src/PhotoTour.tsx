@@ -396,20 +396,27 @@ export function PhotoTour({
           } | null,
         ) => {
           if (!active || !data?.ok || !data.results?.length) return
+          const ordered = [...data.results].sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0))
           const loadedCaps: Partial<Record<StationId, Capture>> = {}
-          for (const item of data.results) {
+          let released = false
+          for (const item of ordered) {
             try {
               if(!isStation(item.id)||!item.capture?.camera)continue
-              if(detail(item.id)&&(!matches(item.capture.camera)||item.capture.revision!==rev))continue
+              if(detail(item.id)&&(!matches(item.capture.camera)||!sameMapGeometry(item.capture.plan,currentPlan)))continue
               const blob = dataUrlToBlob(item.dataUrl)
               if(!item.capture||item.capture.camera.id!==item.id)continue
               const cap = await blobToCapture(blob, item.width, project, item.capture.camera,item.capture)
               loadedCaps[item.id] = { ...cap, source: 'blender' }
+              if (active && ordered.length > 7 && item.id === id && !released) {
+                released = true
+                setArtifactShots({ ...loadedCaps })
+                setArtifactsChecked(true)
+              }
             } catch {
               // Skip invalid room artifact while preserving valid rooms.
             }
           }
-          if (active) setArtifactShots(loadedCaps)
+          if (active) setArtifactShots({ ...loadedCaps })
         },
       )
       .catch(() => {})
