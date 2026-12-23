@@ -51,6 +51,7 @@ export type ViewState = {
   labels: boolean
   selected: string
   selectedBuiltIn: string
+  guide?: import('./routes.ts').Guide
   dimensionGroup: string
   measuring: boolean
   points: Point[]
@@ -274,6 +275,7 @@ export class View {
       prev.house.config !== h.config ||
       prev.house.widths !== h.widths ||
       prev.house.mirrored !== h.mirrored ||
+      (next.guide && prev.guide !== next.guide) ||
       prev.dimensionGroup !== next.dimensionGroup
     )
       this.reset()
@@ -1089,6 +1091,21 @@ export class View {
         blue,
       )
     else if (points[0]) tag(points[0], '시작', blue, 'white')
+    const guide = this.state.guide
+    if (mode === '2D' && guide) {
+      const color = guide.warning ? red : blue
+      if (guide.path.length > 1) {
+        path(guide.path, color, '', guide.warning)
+        tag(guide.path[0], '현관', ink, 'white')
+      }
+      for (const item of guide.targets) {
+        const points = corners(item)
+        path([...points, points[0]], red, red + '36')
+      }
+      const end = guide.path.at(-1) ?? guide.targets[0]
+      if (end) tag(end, guide.label, color, 'white')
+      return
+    }
     if (labels && !this.state.measuring && this.width > 520) {
       for (const r of house.rooms) {
         if (

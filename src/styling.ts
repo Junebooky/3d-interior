@@ -216,7 +216,10 @@ function distance(a: string, b: string) {
   return Math.hypot(...rgb(a).map((v, i) => v - other[i]))
 }
 // Retain the room's large furniture colors, use current finishes to break ties.
-export function matchPalette(layout: Layout, items: Item[]) {
+export function matchPalette(layout: Layout, items: Item[], bathroom = false) {
+  const bath = layout.style.bath ?? defaultBath()
+  const wall = bathroom ? bath.wallColor : layout.style.wall
+  const floor = bathroom ? bath.floorColor : layout.style.oak
   const summary = items.filter((f) => f.w * f.d >= 250000 && /^#[\da-f]{6}$/i.test(f.color))
   function cost(p: Palette) {
     const weight = summary.reduce((s, f) => s + f.w * f.d, 0) || 1
@@ -227,8 +230,8 @@ export function matchPalette(layout: Layout, items: Item[]) {
           (Math.min(...[p.wall, p.oak, p.accent].map((c) => distance(c, f.color))) * f.w * f.d) / weight,
         0,
       ) +
-      distance(layout.style.wall, p.wall) * 0.25 +
-      distance(layout.style.oak, p.oak) * 0.15
+      distance(wall, p.wall) * 0.25 +
+      distance(floor, p.oak) * 0.15
     )
   }
   return [...palettes].sort((a, b) => cost(a) - cost(b))[0]
@@ -296,7 +299,18 @@ export function studyRoom(house: House, layout: Layout, room: Room) {
     ['closet', 'drawers', 'homeWardrobe1', 'homeWardrobe2', 'homeShelf'].includes(f.kind),
   )
   const seatingGap = sofa && table ? clearDistance(sofa, table) : undefined
-  const palette = matchPalette(layout, items)
+  const bathroom = room.id === 'bath' || room.id === 'ensuite'
+  const palette = matchPalette(layout, items, bathroom)
+  const bath = layout.style.bath ?? defaultBath()
+  const tones = [
+    { name: bathroom ? '벽 타일' : '벽지', color: bathroom ? bath.wallColor : layout.style.wall },
+    { name: bathroom ? '바닥 타일' : '마루', color: bathroom ? bath.floorColor : layout.style.oak },
+    ...items
+      .filter((f) => f.w * f.d >= 250000)
+      .sort((a, b) => b.w * b.d - a.w * a.d)
+      .slice(0, 3)
+      .map(({ name, color }) => ({ name, color })),
+  ]
   const tips = [
     [
       '동선과 비움',
@@ -327,7 +341,9 @@ export function studyRoom(house: House, layout: Layout, room: Room) {
         ' 조합을 추천해요. ' +
         (items.length
           ? '넓은 가구의 색과 기존 마감에 가까운 팔레트예요.'
-          : '현재 벽과 마루 색을 기준으로 골랐어요.'),
+          : bathroom
+            ? '두 욕실의 공통 타일 색을 기준으로 골랐어요.'
+            : '현재 벽과 마루 색을 기준으로 골랐어요.'),
     ],
     [
       '영역 구분',
@@ -375,6 +391,7 @@ export function studyRoom(house: House, layout: Layout, room: Room) {
     palette,
     regions,
     fraction,
+    tones,
     seatingGap,
     area: (room.w * room.d) / 1e6,
   }

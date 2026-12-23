@@ -1,3 +1,5 @@
+import { RoutePanel } from './RoutePanel.tsx'
+import type { auditItems, Guide } from './routes.ts'
 import { useMemo, useState } from 'react'
 import { ChevronRight, Check } from 'lucide-react'
 import { roomList } from './map-data.ts'
@@ -11,6 +13,8 @@ export function Styling({
   layout,
   house,
   trial,
+  audit,
+  guide,
   show,
   save,
   focus,
@@ -18,6 +22,8 @@ export function Styling({
 }: {
   layout: Layout
   house: House
+  audit: ReturnType<typeof auditItems>
+  guide: (g?: Guide) => void
   trial?: TryStyle
   show: (trial?: TryStyle) => void
   save: () => void
@@ -40,6 +46,7 @@ export function Styling({
   const sample = { palette: current, scope }
   return (
     <div className="stylist">
+      <RoutePanel house={house} items={layout.items} issues={audit} mark={guide} edit={focus} />
       <label className="line">
         분석 공간
         <select
@@ -108,6 +115,19 @@ export function Styling({
       <p>
         가구와 기존 마감의 색을 기준으로 <b>{report.palette.name}</b>을 추천해요.
       </p>
+      <details className="currentTones">
+        <summary>추천에 사용한 현재 색상</summary>
+        {report.tones.map(({ name, color }, i) => (
+          <div key={i}>
+            <i style={{ background: color }} />
+            {name}
+            <code>{color}</code>
+          </div>
+        ))}
+        <small>
+          마감 기본색과 바닥 면적이 큰 가구 최대 3개를 표시해요. 조명과 사진 질감은 제외해요.
+        </small>
+      </details>
       <div className="styleGrid">
         {palettes.map((p) => (
           <button

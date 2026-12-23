@@ -53,7 +53,8 @@ import {
   Scan,
 } from 'lucide-react'
 import { build, distance, type BuiltIn, type BuiltInEdit, type Point } from './architecture.ts'
-import { inspect, snap, inside, supportHeight } from './checks.ts'
+import { auditItems, type Guide } from "./routes.ts"
+import { snap, inside, supportHeight } from './checks.ts'
 import {
   flipProject,
   reflectItem,
@@ -251,10 +252,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const f = items.find((f) => f.id === selected)
   const activeBuiltIn = house.builtIns.find((b) => b.id === selectedBuiltIn)
   const panel = !!titles[tool]
-  const issues = useMemo(
-    () => items.filter((f) => inspect(f, items, house).issues.length > 0),
+  const [guide, setGuide] = useState<Guide>()
+  useEffect(()=>{setGuide(undefined)},[tool,house,items])
+  const audit = useMemo(
+    () => auditItems(house,items),
     [items, house],
   )
+  const issues = audit.map(a=>a.item)
   const [trial,showTrial]=useState<TryStyle>()
   useEffect(()=>{showTrial(undefined)},[layout,tool])
   const proposed=useMemo(()=>tool==='styling'&&trial?styledLayout(layout,trial.palette,trial.scope):undefined,[trial,layout,tool])
@@ -268,6 +272,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     selected,
     selectedBuiltIn,
     points,
+    guide: tool==='styling' && mode==='2D' ? guide : undefined,
     measuring: tool === 'meter',
     dimensionGroup: tool === 'config' ? dimensionGroup : '',
     residents,
@@ -1134,6 +1139,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 key={layout.id}
                 layout={layout}
                 house={house}
+                audit={audit}
+                guide={g=>{
+                  if(g){setVrMode(false);setMode('2D');ceiling(false)}
+                  setGuide(g)
+                }}
                 trial={trial}
                 show={showTrial}
                 full={layouts.length >= 50}
