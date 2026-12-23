@@ -1303,6 +1303,8 @@ for i, f in enumerate(items):
             transform.translation -= origin
             o.matrix_world = transform
     group.scale = scale
+    if f.get('flipped'):
+        group.scale.x *= -1
     group.rotation_euler.z = -math.radians(f['a'])
     group.location = (f['x'] / 1000.0, -f['y'] / 1000.0, 0.002 if f['kind'] == 'rug' else 0.015 + f.get('z', 0) / 1000.0)
     group['studio_item_id'] = f['id']

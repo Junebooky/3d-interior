@@ -50,6 +50,8 @@ export type ViewState = {
   cut: number
   lid: boolean
   labels: boolean
+  selection?: string[]
+  hidden?: string[]
   selected: string
   selectedBuiltIn: string
   guide?: import('./routes.ts').Guide
@@ -386,6 +388,8 @@ export class View {
           applyFridgeDoors(m.group,level)
         }
       }
+      m.group.visible = !next.hidden?.includes(f.id)
+      m.group.scale.x = Math.abs(m.group.scale.x) * (f.flipped ? -1 : 1)
       m.group.position.set(
         f.x / 1000,
         f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000,
@@ -710,6 +714,7 @@ export class View {
     if (nearestInteractive) {
       let bestFurn = Infinity
       for (const { group } of this.models.values()) {
+        if (!group.visible) continue
         const fh = ray
           .intersectObject(group)
           .find((o) => !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
@@ -749,6 +754,7 @@ export class View {
     let best = Infinity,
       id = ''
     for (const [key, { group }] of this.models) {
+      if (!group.visible) continue
       const hit = ray
         .intersectObject(group)
         .find((o) => !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
@@ -759,7 +765,7 @@ export class View {
     }
     if (!id) {
       const foot = this.ground(x, y)
-      const match = this.state.layout.items.filter((f) => inside(foot, f)).sort((a, b) => b.h - a.h)[0]
+      const match = this.state.layout.items.filter((f) => !this.state.hidden?.includes(f.id) && inside(foot, f)).sort((a, b) => b.h - a.h)[0]
       if (match) return match.id
     }
     return id
@@ -925,13 +931,16 @@ export class View {
     const topZ = itemZ(f) + f.h
     const shownZ = mode === '3D' && cut > 0 && !lid ? Math.min(topZ, cut) : topZ
     const pt = this.project(f, mode === '2D' ? 5 : shownZ + 60)
-    const x = clamp(pt.x, 165, this.width - 165)
-    const y = clamp(pt.y - 34, 68, this.height - 90)
+    const half = Math.min(this.width / 2, el.offsetWidth / 2 + 8)
+    const x = clamp(pt.x, half, this.width - half)
+    const y = clamp(pt.y - 34, el.offsetHeight + 12, Math.max(el.offsetHeight + 12, this.height - 90))
     el.style.left = Math.round(x) + 'px'
     el.style.top = Math.round(y) + 'px'
     el.style.opacity = '1'
   }
+  gapTags: { x:number; y:number; side:number; mm:number }[] = []
   annotate() {
+    this.gapTags = []
     const ctx = this.overlay.getContext('2d')!,
       { mode, layout, selected, selectedBuiltIn, points, house, labels, cut, lid } = this.state
     ctx.setTransform(2, 0, 0, 2, 0, 0)
@@ -1000,6 +1009,12 @@ export class View {
       }
       tag({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, text, color, 'white')
     }
+    for (const item of layout.items) {
+      if(item.id!==selected && this.state.selection?.includes(item.id) && !this.state.hidden?.includes(item.id)){
+        const outline=corners(item)
+        path([...outline,outline[0]],blue,blue+'24',true)
+      }
+    }
     const collisionItems=new Set<string>()
     for (const door of house.doors) {
       const hits=this.doorCollisionItems(door.id)
@@ -1008,7 +1023,7 @@ export class View {
         arc(door, hit ? red : '#866c48')
       if(hit)for(const f of hits)collisionItems.add(f.id)
     }
-    for(const f of layout.items.filter(f=>collisionItems.has(f.id))) {
+    for(const f of layout.items.filter(f=>collisionItems.has(f.id) && !this.state.hidden?.includes(f.id))) {
       const outline=corners(f)
       path([...outline,outline[0]],red,red+'10',true)
     }
@@ -1088,6 +1103,7 @@ export class View {
           const a = f.a + [180, 0, 270, 90][i],
             p = offset(f, a, (i < 2 ? f.w : f.d) / 2, 0)
           dims(p, offset(p, a, g, 0), String(g), color)
+          this.gapTags.push({...this.project(offset(p,a,g/2,0)),side:i,mm:g})
         })
     }
     const builtIn = house.builtIns.find((item) => item.id === selectedBuiltIn)

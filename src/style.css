@@ -1162,3 +1162,111 @@ button.primary {
   color: #205ce4 !important;
   font-weight: 500;
 }
+.positionFields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.positionFields:disabled {
+  opacity: 0.6;
+}
+.elevate.glass {
+  width: max-content;
+  max-width: calc(100% - 16px);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.elevate button[aria-pressed='true'] {
+  background: #e3edff;
+  color: #1d56ce;
+}
+.elevate button:last-child {
+  color: #ba3e38;
+}
+.revealItems.glass {
+  right: 14px;
+  top: 64px;
+  padding: 9px 12px;
+  font-size: 12px;
+  gap: 6px;
+  z-index: 6;
+}
+.batchPanel {
+  background: #f1f6ff;
+  padding: 12px;
+  border-radius: 13px;
+  font-size: 13px;
+}
+.batchList {
+  max-height: 170px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.batchList label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  margin: 0;
+  cursor: pointer;
+}
+.batchList input {
+  width: 16px;
+  height: 16px;
+  accent-color: #245fe4;
+}
+.gaps div {
+  min-width: 0;
+  padding: 7px 0;
+  gap: 2px;
+}
+.gaps button {
+  color: #245fe4;
+  padding: 5px 0;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.gaps button:hover {
+  background: #e0ebff;
+}
+.gaps div input {
+  min-width: 0;
+  width: 100%;
+  padding: 4px 0;
+  text-align: center;
+  appearance: textfield;
+}
+.gaps input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.stage .gapTag {
+  position: absolute;
+  z-index: 8;
+  width: 88px;
+  transform: translate(-50%, -50%);
+  padding: 6px;
+  border: 2px solid #245fe4;
+  border-radius: 9px;
+  text-align: center;
+  background: white;
+  color: #1744a4;
+  box-shadow: 0 3px 10px #24447930;
+}
+@media (max-width: 760px) {
+  .elevate.glass {
+    gap: 2px;
+    max-width: min(302px, calc(100% - 12px));
+  }
+  .elevate button {
+    width: 34px;
+    height: 34px;
+  }
+  .revealItems.glass {
+    top: 8px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+}

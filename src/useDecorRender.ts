@@ -98,10 +98,12 @@ export function useDecorRender(project: Project, house: House) {
       setProgress(idleProgress)
       return
     }
+    const renderKey = ({locked: _lock, groupId: _group, ...item}: (typeof decor)[number]) =>
+      JSON.stringify(item)
     const changed = (a: typeof decor, b: typeof decor) =>
       a.filter(
         (f) =>
-          isDecor(f.kind) && !b.some((g) => g.id === f.id && JSON.stringify(g) === JSON.stringify(f)),
+          isDecor(f.kind) && !b.some((g) => g.id === f.id && renderKey(g) === renderKey(f)),
       )
     for (const f of [...changed(decor, before.items), ...changed(before.items, decor)]) {
       for (const st of decorStationsFor(house, project, f)) queue.add(st)

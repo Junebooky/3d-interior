@@ -52,6 +52,7 @@ save(
     }
     const root = furniture(f, { renderDetail: true })
     root.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)
+    if (f.flipped) root.scale.x *= -1
     root.rotation.y = (-f.a * Math.PI) / 180
     root.updateMatrixWorld(true)
     root.traverseVisible((o) => {
@@ -79,6 +80,7 @@ save(
       }
       const indices = o.geometry.index ? Array.from(o.geometry.index.array) : Array.from({ length: pos.count }, (_, j) => j)
       const materials = Array.isArray(o.material) ? o.material : [o.material]
+      if (f.flipped) for (let k=0;k<indices.length;k+=3) [indices[k+1],indices[k+2]]=[indices[k+2],indices[k+1]]
       const groups = Array.isArray(o.material) ? o.geometry.groups : [{ start: 0, count: indices.length, materialIndex: 0 }]
       for (const g of groups) {
         const m = materials[g.materialIndex ?? 0]

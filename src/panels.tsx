@@ -1,3 +1,4 @@
+import {clearance} from './arrange.ts'
 import {DecorIcon} from './DecorIcon.tsx'
 import {isDecor, type DecorKind} from './decor.ts'
 import {AssetStudio} from './AssetStudio.tsx'
@@ -491,6 +492,7 @@ async function toData(file: File) {
   })
 }
 export function Detail({
+  locked,combined,
   f,
   items,
   house,
@@ -501,6 +503,8 @@ export function Detail({
   fridgeOpen,
   toggleFridge,
 }: {
+  locked:boolean
+  combined:boolean
   f: Item
   items: Item[]
   house: House
@@ -512,6 +516,8 @@ export function Detail({
   toggleFridge?: () => void
 }) {
   const { issues, gaps } = inspect(f, items, house)
+  const [side,setSide]=useState(-1)
+  const dirs=['왼쪽','오른쪽','뒤','앞']
   const center = () => {
     const d = (gaps[1] - gaps[0]) / 2,
       a = (f.a * Math.PI) / 180
@@ -587,6 +593,7 @@ export function Detail({
         </div>
       )}
       <TextField label="제품명" value={f.name} change={(v) => update({ name: v.trim() || f.name })} />
+      <fieldset className="positionFields" disabled={locked}>
       {fields(
         [
           ['w', '가로'],
@@ -647,8 +654,9 @@ export function Detail({
           </div>
         )
       })()}
+      </fieldset>
       <div className="actions">
-        <button onClick={() => update({ a: (f.a + 90) % 360 })}>
+        <button disabled={locked} onClick={() => update({ a: (f.a + 90) % 360 })}>
           <RotateCw />
           90°
         </button>
@@ -656,7 +664,7 @@ export function Detail({
           <Copy />
           복제
         </button>
-        <button onClick={remove}>
+        <button disabled={locked} onClick={remove}>
           <Trash2 />
           삭제
         </button>
@@ -693,15 +701,53 @@ export function Detail({
         <div className="gaps">
           {gaps.map((v, i) => (
             <div key={i}>
-              <small>{['왼쪽', '오른쪽', '뒤', '앞'][i]}</small>
-              <b>{Number.isFinite(v) ? v.toLocaleString() : '—'}</b>
+              <small>{dirs[i]}</small>
+              {side === i && !locked && !combined ? (
+                <input
+                  autoFocus
+                  type="number"
+                  min={0}
+                  step={1}
+                  defaultValue={v}
+                  aria-label={dirs[i] + ' 간격'}
+                  onFocus={(e) => e.target.select()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                    if (e.key === 'Escape') {
+                      e.currentTarget.value = String(v)
+                      e.currentTarget.blur()
+                    }
+                  }}
+                  onBlur={(e) => {
+                    setSide(-1)
+                    const mm = e.target.valueAsNumber
+                    if (mm === v) return
+                    const pos = clearance(f, items, house, i, mm)
+                    if (!pos) return alert('간격을 확인하세요. 반대편 공간 안에서 정수 mm로 입력해 주세요.')
+                    update(pos)
+                  }}
+                />
+              ) : (
+                <button
+                  disabled={locked || combined || !Number.isFinite(v)}
+                  aria-label={dirs[i] + ' 간격 수정'}
+                  onClick={() => setSide(i)}
+                >
+                  <b>{Number.isFinite(v) ? v.toLocaleString() : '—'}</b>
+                </button>
+              )}
             </div>
           ))}
         </div>
-        <p>삼각형이 가구 앞쪽이에요. 각 방향으로 첫 장애물까지 움직일 수 있는 거리예요.</p>
+        <p>
+          삼각형이 가구 앞쪽이에요.{' '}
+          {combined
+            ? '간격을 수정하려면 단일 가구를 선택하세요.'
+            : '숫자를 눌러 첫 장애물까지의 거리를 바꿔요.'}
+        </p>
         <button
           className="wide"
-          disabled={!Number.isFinite(gaps[0] + gaps[1]) || gaps[0] + gaps[1] < 1}
+          disabled={combined || locked || !Number.isFinite(gaps[0] + gaps[1]) || gaps[0] + gaps[1] < 1}
           onClick={center}
         >
           좌우 여유 같게 맞추기
@@ -726,7 +772,7 @@ export function Detail({
           공간을 입력하세요.
         </p>
       </section>
-      <section>
+      <section className="itemFinish">
         <h3>마감</h3>
         <Swatch name="색상" value={f.color} set={(color) => update({ color })} />
         {isDecor(f.kind) ? <p>소품은 부위별 재질을 유지해요. 색상은 화기, 프레임, 루버 또는 작품의 포인트 색에 적용돼요.</p> : <div className="actions">
@@ -893,7 +939,7 @@ export function BuiltInDetail({
           </button>
         </div>
       )}
-      <section>
+      <section className="itemFinish">
         <h3>마감</h3>
         <Swatch name="색상" value={b.color} set={(color) => update({ color })} />
       </section>

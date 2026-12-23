@@ -104,7 +104,7 @@ export function supportHeight(f: Item, items: Item[], home: House) {
   }
   return top
 }
-export function inspect(f: Item, items: Item[], home: House) {
+export function inspect(f: Item, items: Item[], home: House, precise = false) {
   const issues = new Set<string>()
   const fz = itemZ(f)
   const topZ = fz + f.h + f.top
@@ -134,9 +134,10 @@ export function inspect(f: Item, items: Item[], home: House) {
     issues.add('설치 여유 부족')
   if (blocks.some((b) => obstructed(f, b)))
     issues.add(isFridge(f.kind) ? '냉장고 문 열림 간섭' : '앞쪽 개폐 공간 부족')
-  const gaps = [180, 0, 270, 90].map((a) =>
-    Math.round(Math.min(...blocks.map((b) => gap(f, b, f.a + a)))),
-  )
+  const gaps = [180, 0, 270, 90].map((a) => {
+    const mm = Math.min(...blocks.map((b) => gap(f, b, f.a + a)))
+    return precise ? mm : Math.round(mm)
+  })
   return { issues: [...issues], gaps }
 }
 export function snap(f: Item, step: number, home: House, stick: boolean) {

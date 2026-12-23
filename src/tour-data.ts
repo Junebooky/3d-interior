@@ -228,8 +228,8 @@ export function comparableViews(a: TourCamera, b: TourCamera) {
 export function revision(p: Project) {
   const l = p.layouts[p.active]
   const items = l.items
-    .map(({ kind, x, y, z = 0, w, d, h, a, color, material, model }) =>
-      JSON.stringify([kind, x, y, z, w, d, h, a, color, material, model]),
+    .map(({ kind, x, y, z = 0, w, d, h, a, color, material, model, flipped }) =>
+      JSON.stringify([kind, x, y, z, w, d, h, a, color, material, model, ...(flipped ? [true] : [])]),
     )
     .sort()
   const json = JSON.stringify(

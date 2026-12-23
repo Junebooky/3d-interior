@@ -71,6 +71,9 @@ export const hasInteractiveModel = (kind: Kind) =>
   hasLiftTop(kind)
 export const itemZ = (f: { z?: number }) => f.z ?? 0
 export type Item = Rect & {
+  locked?: boolean
+  flipped?: boolean
+  groupId?: string
   product?: {id:string;version:number;sources:Sources}
   id: string
   kind: Kind
@@ -432,6 +435,9 @@ export function parse(input: string): Project {
         new Set(l.items.map((f) => f.id)).size === l.items.length,
     )
     for (const f of l.items) {
+      check(f.locked === undefined || typeof f.locked === 'boolean')
+      check(f.flipped === undefined || typeof f.flipped === 'boolean')
+      check(f.groupId === undefined || (typeof f.groupId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(f.groupId)))
       check(
         catalog.some((m) => m[0] === f.kind) &&
           [f.id, f.name, f.brand, f.material, f.url].every(

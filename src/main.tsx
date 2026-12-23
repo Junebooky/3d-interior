@@ -1,3 +1,5 @@
+import { align, clearance, members, transform } from './arrange.ts'
+import { Lock, LockOpen, EyeOff, FlipHorizontal2, Group } from 'lucide-react'
 import { LightingPanel } from './LightingPanel.tsx'
 import { times } from './lighting.ts'
 import {useStudioCloud} from './StudioCloud.tsx'
@@ -56,7 +58,7 @@ import {
 } from 'lucide-react'
 import { build, distance, type BuiltIn, type BuiltInEdit, type Point } from './architecture.ts'
 import { auditItems, type Guide } from "./routes.ts"
-import { snap, inside, supportHeight } from './checks.ts'
+import { inside, supportHeight } from './checks.ts'
 import {
   flipProject,
   reflectItem,
@@ -253,6 +255,31 @@ function App({ start, problem }: { start: Project; problem: string }) {
   )
   const decorJob = useDecorRender(project,house)
   const f = items.find((f) => f.id === selected)
+  const [gapTag, setGapTag] = useState<{ x: number; y: number; side: number; mm: number }>()
+  useEffect(() => setGapTag(undefined), [selected, mode, tool, project])
+  const [extra, setExtra] = useState<string[]>([])
+  const [multi, setMulti] = useState(false)
+  const [hidden, setHidden] = useState<string[]>([])
+  useEffect(() => {
+    setHidden([])
+    setMulti(false)
+    setExtra([])
+  }, [layout.id])
+  const batch = f ? members(items, f, extra) : []
+  const locked = batch.some((i) => i.locked)
+  const picked = batch.map((i) => i.id)
+  function toggleExtra(i: Item) {
+    const ids = members(items, i).map((x) => x.id)
+    if (ids.includes(selected)) return
+    setExtra((old) => (old.includes(i.id) ? old.filter((id) => !ids.includes(id)) : [...old, ...ids]))
+  }
+  function batchPatch(v: Partial<Item>) {
+    commit(revise({ items: items.map((i) => (picked.includes(i.id) ? { ...i, ...v } : i)) }))
+    if ('groupId' in v) {
+      setMulti(false)
+      setExtra([])
+    }
+  }
   const activeBuiltIn = house.builtIns.find((b) => b.id === selectedBuiltIn)
   const panel = !!titles[tool]
   const [guide, setGuide] = useState<Guide>()
@@ -277,6 +304,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     lid,
     labels,
     selected,
+    selection:picked,
+    hidden:mode==='walk'?[]:hidden,
     selectedBuiltIn,
     points,
     guide: tool==='styling' && mode==='2D' ? guide : undefined,
@@ -311,7 +340,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
       for(const k of axes)if(v[k]!==undefined&&v[k]!==original[k])sources[k]='미확인'
       v={...v,product:{...original.product,sources}}
     }
-    commit(revise({ items: items.map((i) => (i.id === id ? { ...i, ...v } : i)) }))
+    if(!original)return
+    const next=transform(items,original,members(items,original,extra),v)
+    if(!next){toast(locked?'위치 잠금을 먼저 해제하세요.':'이동 범위를 벗어났어요.');return}
+    commit(revise({items:next}))
   }
   function shiftZ(item: Item, delta: number) {
     const maxZ = Math.max(0, house.config.height - item.h)
@@ -333,6 +365,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
     commit(revise({ builtIns: Object.keys(next).length ? next : undefined }))
   }
   function choose(id = '', builtInId = '') {
+    setExtra([])
+    setMulti(false)
+    if(id)setHidden(old=>old.includes(id)?old.filter(x=>x!==id):old)
     select(id)
     selectBuiltIn(builtInId)
     showDimensions('')
@@ -390,7 +425,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     let next = asset?instantiate(asset):create(k)
     const original = referenceHome.rooms.find((r) => inside(next, r))
     if (project.mirrored) next = reflectItem(next, referenceHome.w)
-    if (p) next = snap({ ...next, ...p }, snapSize, house, stick)
+    if (p) next = align({ ...next, ...p },items,snapSize,house,stick)
     else {
       const old = items.filter((it) => it.kind === k).length
       const dest = house.rooms.find((r) => r.id === original?.id)
@@ -408,16 +443,28 @@ function App({ start, problem }: { start: Project; problem: string }) {
     ceiling(false)
   }
   function duplicate() {
-    if (!f || items.length >= 300) return
-    const copy = { ...f, id: uid(), x: f.x + 160, y: f.y + 160, name: f.name + ' 복사' }
-    commit(revise({ items: [...items, copy] }))
-    choose(copy.id)
+    if (!f) return
+    if (items.length + batch.length > 300) return toast('한 시안에 최대 300개까지 추가할 수 있어요.')
+    const groupId = batch.length > 1 ? uid() : undefined
+    const copies = batch.map((i) => ({
+      ...i,
+      id: uid(),
+      groupId,
+      locked: undefined,
+      x: i.x + 160,
+      y: i.y + 160,
+      name: i.name + ' 복사',
+    }))
+    if (copies.some((i) => i.x > 50000 || i.y > 30000)) return toast('복제 위치가 범위를 벗어났어요.')
+    commit(revise({ items: [...items, ...copies] }))
+    choose(copies[batch.indexOf(f)].id)
   }
   function remove() {
-    if (f) {
-      commit(revise({ items: items.filter((v) => v.id !== f.id) }))
-      choose()
-    }
+    if (!f) return
+    if (locked) return toast('위치 잠금을 먼저 해제하세요.')
+    if (batch.length > 1 && !confirm('선택한 가구 ' + batch.length + '개를 모두 삭제할까요?')) return
+    commit(revise({ items: items.filter((i) => !picked.includes(i.id)) }))
+    choose()
   }
   function switchTo(n: number) {
     if (n !== active) commit({ ...project, active: n })
@@ -546,8 +593,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
         if (k === 'r') edit({ a: (f.a + 90) % 360 })
         if (k.startsWith('arrow') && delta[k]) {
           e.preventDefault()
-          const n = e.altKey ? 1 : (snapSize || 1) * (e.shiftKey ? 10 : 1)
-          edit({ x: f.x + n * delta[k][0], y: f.y + n * delta[k][1] })
+          const n = e.altKey ? 1 : e.shiftKey ? 100 : 10
+          const right = view.current?.screenRight() ?? { x: 1, y: 0 }
+          const [dx,dy] = delta[k]
+          edit({ x: f.x + n * (right.x*dx-right.y*dy), y: f.y + n * (right.y*dx+right.x*dy) })
         }
       } else if (activeBuiltIn) {
         if (['delete', 'backspace'].includes(k)) {
@@ -627,20 +676,24 @@ function App({ start, problem }: { start: Project; problem: string }) {
     g.moved = true
     if (g.item) {
       const here = v.ground(p.x, p.y)
-      const next = snap(
+      const baseItems = g.base.layouts[g.base.active].items
+      const moving = members(baseItems, g.item, picked.includes(g.item.id) ? picked : [])
+      if (moving.some((i) => i.locked)) return
+      const next = align(
         { ...g.item, x: g.item.x + here.x - g.ground.x, y: g.item.y + here.y - g.ground.y },
+        baseItems.filter((i) => !moving.includes(i)),
         snapSize,
         house,
-        stick,
+        stick && !e.altKey,
       )
-      if (Math.abs(next.x) < 30000 && Math.abs(next.y) < 30000) {
-        select(next.id)
-        setProject(
-          revise(
-            { items: g.base.layouts[g.base.active].items.map((i) => (i.id === next.id ? next : i)) },
-            g.base,
-          ),
-        )
+      const moved = transform(baseItems, g.item, moving, { x: next.x, y: next.y })
+      if (moved) {
+        if (!picked.includes(next.id)) {
+          setExtra([])
+          setMulti(false)
+          select(next.id)
+        }
+        setProject(revise({ items: moved }, g.base))
       }
     } else if (g.builtIn) {
       const here = v.ground(p.x, p.y)
@@ -681,6 +734,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
       if (g.item || g.builtIn) setProject(g.base)
       return
     }
+    if(!g.moved&&!g.pan&&f&&tool==='detail'&&mode!=='walk'&&!multi&&batch.length===1&&!locked){
+      const bounds=e.currentTarget.getBoundingClientRect()
+      const tag=v.gapTags.find(t=>Math.abs(e.clientX-bounds.left-t.x)<=18&&Math.abs(e.clientY-bounds.top-t.y)<=12)
+      if(tag){setGapTag(tag);return}
+    }
     const interactiveMessage = (item: Item, res: { open: boolean; deg?: number }) => {
       if (hasLiftTop(item.kind)) return res.open ? '리프트업 상판을 올렸어요.' : '리프트업 상판을 내렸어요.'
       if (hasLampLight(item.kind))
@@ -693,9 +751,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
       return res.open ? `${item.name} 문을 열었어요.` : `${item.name} 문을 닫았어요.`
     }
     if (g.item) {
+      if(!g.moved && multi && f){toggleExtra(g.item);return}
       if (g.moved) {
+        if(g.base===project){toast('잠금 또는 이동 범위를 확인하세요.');return}
         remember(g.base)
         save(project)
+        if(multi)return
       } else if (hasInteractiveModel(g.item.kind)) {
         const res = v.toggleFridge(g.item.id)
         bumpCover((n) => n + 1)
@@ -750,7 +811,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const n = other === active || !layouts[other] ? (active === 0 ? 1 : 0) : other
     const snap = async (l: Layout) => {
       const h = build(config, project.doorWidths, project.mirrored, l.builtIns)
-      v.sync({ ...info, house: h, layout: l, selected: '', selectedBuiltIn: '', labels: false })
+      v.sync({ ...info, house: h, layout: l, hidden:[],selection:[], selected: '', selectedBuiltIn: '', labels: false })
       await Promise.all([...v.models.values()].map((m) => m.ready))
       return v.image()
     }
@@ -915,7 +976,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <i />
             <button
               className={stick ? 'active' : ''}
-              title="벽에 맞추기"
+              title="벽 밀착 · 가구 앞선 맞춤 (Alt로 잠시 끄기)"
               aria-pressed={stick}
               onClick={() => magnet(!stick)}
             >
@@ -1101,76 +1162,165 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           </div>
         )}
-        {f && mode !== 'walk' && (() => {
-          const z = itemZ(f)
-          const maxZ = Math.max(0, house.config.height - f.h)
-          const supportZ = supportHeight(f, items, house)
-          return (
-            <div className="elevate glass" role="group" aria-label="위아래 이동">
-              <button
-                type="button"
-                title="왼쪽으로 이동 (-100 mm)"
-                aria-label="왼쪽으로 이동"
-                onClick={() => shiftXY(f, -1)}
-              >
-                <ArrowLeft />
-              </button>
-              <button
-                type="button"
-                title="오른쪽으로 이동 (+100 mm)"
-                aria-label="오른쪽으로 이동"
-                onClick={() => shiftXY(f, 1)}
-              >
-                <ArrowRight />
-              </button>
-              {f.kind !== 'rug' && (
-                <>
-                  <i />
-                  <button
-                    type="button"
-                    title="위로 올리기 (+100 mm)"
-                    aria-label="위로 올리기"
-                    disabled={z >= maxZ}
-                    onClick={() => shiftZ(f, 100)}
-                  >
-                    <ArrowUp />
-                  </button>
-                  <output className="elevateVal" aria-label="현재 띄움 값">
-                    {z} mm
-                  </output>
-                  <button
-                    type="button"
-                    title="아래로 내리기 (-100 mm)"
-                    aria-label="아래로 내리기"
-                    disabled={z <= 0}
-                    onClick={() => shiftZ(f, -100)}
-                  >
-                    <ArrowDown />
-                  </button>
-                  {supportZ > 0 && z !== supportZ && (
+        {gapTag && f && (
+          <input
+            className="gapTag"
+            aria-label="도면 간격 mm"
+            type="number"
+            autoFocus
+            min={0}
+            step={1}
+            defaultValue={gapTag.mm}
+            style={{ left: gapTag.x, top: gapTag.y }}
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') {
+                e.currentTarget.value = String(gapTag.mm)
+                e.currentTarget.blur()
+              }
+            }}
+            onBlur={(e) => {
+              setGapTag(undefined)
+              const mm = e.currentTarget.valueAsNumber
+              if (mm === gapTag.mm) return
+              const position = clearance(f, items, house, gapTag.side, mm)
+              if (position) edit(position)
+              else toast('입력한 간격으로 이동할 수 없어요. 반대쪽 여유와 입력값을 확인하세요.')
+            }}
+          />
+        )}
+        {hidden.length > 0 && mode !== 'walk' && (
+          <button className="revealItems glass" onClick={() => setHidden([])}>
+            <Eye />
+            숨긴 가구 {hidden.length}개 표시
+          </button>
+        )}
+        {f &&
+          mode !== 'walk' &&
+          (() => {
+            const z = itemZ(f)
+            const maxZ = Math.max(0, house.config.height - f.h)
+            const supportZ = supportHeight(f, items, house)
+            return (
+              <div className="elevate glass" role="group" aria-label="위아래 이동">
+                <button
+                  type="button"
+                  disabled={locked}
+                  title="왼쪽으로 이동 (-100 mm)"
+                  aria-label="왼쪽으로 이동"
+                  onClick={() => shiftXY(f, -1)}
+                >
+                  <ArrowLeft />
+                </button>
+                <button
+                  type="button"
+                  disabled={locked}
+                  title="오른쪽으로 이동 (+100 mm)"
+                  aria-label="오른쪽으로 이동"
+                  onClick={() => shiftXY(f, 1)}
+                >
+                  <ArrowRight />
+                </button>
+                {f.kind !== 'rug' && (
+                  <>
+                    <i />
                     <button
                       type="button"
-                      className="elevateSnap"
-                      title={`위 면에 맞추기 (${supportZ} mm)`}
-                      onClick={() => edit({ z: supportZ }, f.id)}
+                      title="위로 올리기 (+100 mm)"
+                      aria-label="위로 올리기"
+                      disabled={locked || z >= maxZ}
+                      onClick={() => shiftZ(f, 100)}
                     >
-                      {supportZ}↑
+                      <ArrowUp />
                     </button>
-                  )}
-                </>
-              )}
-              <i />
-              <button
-                type="button"
-                title="90° 회전"
-                aria-label="90도 회전"
-                onClick={() => edit({ a: (f.a + 90) % 360 }, f.id)}
-              >
-                <RotateCw />
-              </button>
-            </div>
-          )
-        })()}
+                    <output className="elevateVal" aria-label="현재 띄움 값">
+                      {z} mm
+                    </output>
+                    <button
+                      type="button"
+                      title="아래로 내리기 (-100 mm)"
+                      aria-label="아래로 내리기"
+                      disabled={locked || z <= 0}
+                      onClick={() => shiftZ(f, -100)}
+                    >
+                      <ArrowDown />
+                    </button>
+                    {supportZ > 0 && z !== supportZ && (
+                      <button
+                        type="button"
+                        className="elevateSnap"
+                        disabled={locked}
+                        title={`위 면에 맞추기 (${supportZ} mm)`}
+                        onClick={() => edit({ z: supportZ }, f.id)}
+                      >
+                        {supportZ}↑
+                      </button>
+                    )}
+                  </>
+                )}
+                <i />
+                <button
+                  type="button"
+                  disabled={locked}
+                  title="90° 회전"
+                  aria-label="90도 회전"
+                  onClick={() => edit({ a: (f.a + 90) % 360 }, f.id)}
+                >
+                  <RotateCw />
+                </button>
+                <button title="복제" aria-label="선택 복제" onClick={duplicate}>
+                  <Copy />
+                </button>
+                <button
+                  title="좌우 반전"
+                  aria-label="좌우 반전"
+                  disabled={locked}
+                  aria-pressed={!!f.flipped}
+                  onClick={() => edit({ flipped: !f.flipped })}
+                >
+                  <FlipHorizontal2 />
+                </button>
+                <button
+                  title="색상과 재질"
+                  aria-label="색상과 재질"
+                  onClick={() => document.querySelector('.itemFinish')?.scrollIntoView({ block: 'center' })}
+                >
+                  <Palette />
+                </button>
+                <button
+                  title={locked ? '위치 잠금 해제' : '위치 잠금'}
+                  aria-pressed={locked}
+                  onClick={() => batchPatch({ locked: !locked })}
+                >
+                  {locked ? <Lock /> : <LockOpen />}
+                </button>
+                <button
+                  title="여러 가구 선택"
+                  aria-pressed={multi}
+                  onClick={() => {
+                    setMulti(!multi)
+                    setExtra([])
+                  }}
+                >
+                  <Group />
+                </button>
+                <button
+                  title="잠시 숨기기"
+                  onClick={() => {
+                    setHidden((old) => Array.from(new Set([...old, ...picked])))
+                    choose()
+                    toast('편집 화면에서만 숨겼어요. 간섭 검사와 VR에는 유지돼요.')
+                  }}
+                >
+                  <EyeOff />
+                </button>
+                <button title="선택 삭제" disabled={locked} onClick={remove}>
+                  <Trash2 />
+                </button>
+              </div>
+            )
+          })()}
       </div>
       {panel && (
         <aside key={tool + (tool === 'detail' ? selected : tool === 'builtIn' ? selectedBuiltIn : '')}>
@@ -1211,8 +1361,51 @@ function App({ start, problem }: { start: Project; problem: string }) {
               />
             )}
             {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
+            {tool === 'detail' && f && (multi || f.groupId || locked) && (
+              <section className="batchPanel">
+                <strong>
+                  {locked ? '위치 잠김 · ' : ''}
+                  {batch.length}개 선택
+                </strong>
+                {multi && (
+                  <>
+                    <p>도면이나 목록에서 함께 움직일 가구를 선택하세요.</p>
+                    <div className="batchList">
+                      {items
+                        .filter((i) => !hidden.includes(i.id))
+                        .map((i) => (
+                          <label key={i.id}>
+                            <input
+                              type="checkbox"
+                              checked={picked.includes(i.id)}
+                              disabled={i === f || (!!f.groupId && i.groupId === f.groupId)}
+                              onChange={() => toggleExtra(i)}
+                            />
+                            {i.name}
+                          </label>
+                        ))}
+                    </div>
+                    {batch.length > 1 && (
+                      <button className="wide primary" onClick={() => batchPatch({ groupId: uid() })}>
+                        선택한 가구 묶기
+                      </button>
+                    )}
+                  </>
+                )}
+                {f.groupId && !extra.length && (
+                  <button className="wide" onClick={() => batchPatch({ groupId: undefined })}>
+                    그룹 해제
+                  </button>
+                )}
+                {batch.length > 1 && (
+                  <p>이동·회전·복제·삭제는 함께 적용해요. 높이·마감·좌우 반전은 기준 가구만 변경해요.</p>
+                )}
+              </section>
+            )}
             {tool === 'detail' && f && (
               <Detail
+                locked={locked}
+                combined={batch.length>1}
                 f={f}
                 items={items}
                 house={house}
