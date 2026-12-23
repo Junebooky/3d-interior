@@ -65,6 +65,7 @@ export function useDecorRender(project: Project, house: House) {
   const [generation, refresh] = useState(0)
   const previous = useRef(layout)
   const pending = useRef(new Set<StationId>())
+  const backfilledRev = useRef('')
   const cancelledRef = useRef(false)
 
   const cancel = useCallback(async () => {
@@ -85,8 +86,11 @@ export function useDecorRender(project: Project, house: House) {
     const before = previous.current
     previous.current = layout
     const queue = pending.current
+    const rev = revision(project)
+    const layoutKey = layout.id ?? String(project.active)
     if (before.id !== layout.id) {
       queue.clear()
+      backfilledRev.current = ''
       setStatus('')
       setProgress(idleProgress)
       return
@@ -94,6 +98,7 @@ export function useDecorRender(project: Project, house: House) {
     const decor = layout.items.filter((f) => isDecor(f.kind))
     if (!decor.length) {
       queue.clear()
+      backfilledRev.current = ''
       setStatus('')
       setProgress(idleProgress)
       return
@@ -105,8 +110,17 @@ export function useDecorRender(project: Project, house: House) {
         (f) =>
           isDecor(f.kind) && !b.some((g) => g.id === f.id && renderKey(g) === renderKey(f)),
       )
-    for (const f of [...changed(decor, before.items), ...changed(before.items, decor)]) {
+    const delta = [...changed(decor, before.items), ...changed(before.items, decor)]
+    for (const f of delta) {
       for (const st of decorStationsFor(house, project, f)) queue.add(st)
+    }
+    const revKey = `${layoutKey}:${rev}`
+    const shouldBackfill = !delta.length && !queue.size && backfilledRev.current !== revKey
+    if (shouldBackfill) {
+      backfilledRev.current = revKey
+      for (const f of decor) {
+        for (const st of decorStationsFor(house, project, f)) queue.add(st)
+      }
     }
     if (!queue.size) {
       return
@@ -115,8 +129,6 @@ export function useDecorRender(project: Project, house: House) {
     let active = true
     let timer = 0
     let pollTimer = 0
-    const rev = revision(project)
-    const layoutKey = layout.id ?? String(project.active)
 
     const stopPoll = () => {
       if (pollTimer) {
@@ -133,13 +145,19 @@ export function useDecorRender(project: Project, house: House) {
         )) as ServerRenderStatus | null
         if (!active || cancelledRef.current) return
         if (!state?.available) {
-          const msg = '소품 자동 렌더 · 로컬 Blender 필요'
-          setStatus(msg)
-          setProgress({ ...idleProgress, visible: true, failed: true, status: msg })
           queue.clear()
+          if (!shouldBackfill) {
+            const msg = '소품 자동 렌더 · 로컬 Blender 필요'
+            setStatus(msg)
+            setProgress({ ...idleProgress, visible: true, failed: true, status: msg })
+          }
           return
         }
         if (state.busy) {
+          if (shouldBackfill) {
+            queue.clear()
+            return
+          }
           if (state.source === 'decor') {
             // Cancel obsolete background decor render so latest layout renders immediately.
             await fetch('/api/render-tour/cancel', { method: 'POST' }).catch(() => {})
@@ -168,6 +186,10 @@ export function useDecorRender(project: Project, house: House) {
         if (!active || cancelledRef.current) return
         const completed: StationId[] = []
         const total = needed.length
+        if (!total) {
+          queue.clear()
+          return
+        }
 
         for (let idx = 0; idx < total; idx++) {
           const station = needed[idx]
@@ -325,18 +347,20 @@ export function useDecorRender(project: Project, house: House) {
         }
       }
     }
-    const waitNames = [...queue].map((z) => (isStation(z) ? stationName(z) : z)).join(' · ')
-    setStatus('소품 4K 렌더 대기')
-    setProgress({
-      ...idleProgress,
-      visible: true,
-      busy: true,
-      waiting: true,
-      total: queue.size,
-      currentZone: [...queue][0] ?? '',
-      status: `${waitNames} 소품 4K 렌더 곧 시작`,
-    })
-    timer = window.setTimeout(start, 2500)
+    if (!shouldBackfill) {
+      const waitNames = [...queue].map((z) => (isStation(z) ? stationName(z) : z)).join(' · ')
+      setStatus('소품 4K 렌더 대기')
+      setProgress({
+        ...idleProgress,
+        visible: true,
+        busy: true,
+        waiting: true,
+        total: queue.size,
+        currentZone: [...queue][0] ?? '',
+        status: `${waitNames} 소품 4K 렌더 곧 시작`,
+      })
+    }
+    timer = window.setTimeout(start, shouldBackfill ? 400 : 2500)
     return () => {
       active = false
       stopPoll()

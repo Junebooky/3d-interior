@@ -361,8 +361,8 @@ export function PhotoTour({
     return ()=>{active=false}
   },[layout,rev,decorJob.generation,stationIds])
   const artifactFor = (z:StationId) => candidateFor(z)
-    ?? (artifactShots[z]?.rev===rev && (rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
     ?? (decorShots[z]?.rev===rev ? decorShots[z] : undefined)
+    ?? (artifactShots[z]?.rev===rev && (rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
     ?? ((rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
   const remote = useTourCloud(cloudOwner,project,id,rev,approved,blobToCapture,c=>{preview(c);edit(false);warn('')})
   const localArtifact = remote.image ?? artifactFor(id)

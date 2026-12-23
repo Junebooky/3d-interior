@@ -46,7 +46,7 @@ test('decor fits the same metric bounds in the editor and offline export with ta
   }
 })
 
-test('decor stations map balcony, entry, hall, dress and pantry to visible VR stations', () => {
+test('decor stations cover all angles in the room plus open-plan neighbor and skip staged outside items', () => {
   const p = initial()
   const l = p.layouts[p.active]
   const h = build(p.config, p.doorWidths, p.mirrored, l.builtIns)
@@ -54,11 +54,27 @@ test('decor stations map balcony, entry, hall, dress and pantry to visible VR st
     const r = h.rooms.find((v) => v.id === id)!
     return { ...create('strelitzia'), x: r.x, y: r.y }
   }
-  assert.deepEqual(decorStationsFor(h, p, roomCenter('living')), ['living'])
-  assert.deepEqual(decorStationsFor(h, p, roomCenter('balcony')), ['east'])
-  assert.deepEqual(decorStationsFor(h, p, roomCenter('entry')), ['living-entry', 'living'])
-  assert.deepEqual(decorStationsFor(h, p, roomCenter('dress')), ['master'])
-  assert.deepEqual(decorStationsFor(h, p, roomCenter('pantry')), ['kitchen'])
+  const livingTargets = decorStationsFor(h, p, roomCenter('living'))
+  assert.equal(livingTargets[0], 'living')
+  for (const angle of ['living-window', 'living-entry', 'living-left', 'living-right', 'kitchen']) {
+    assert.ok(livingTargets.includes(angle as typeof livingTargets[number]), `missing ${angle} in ${livingTargets}`)
+  }
+  const kitchenTargets = decorStationsFor(h, p, roomCenter('kitchen'))
+  assert.equal(kitchenTargets[0], 'kitchen')
+  assert.ok(kitchenTargets.includes('living'))
+  const eastTargets = decorStationsFor(h, p, roomCenter('balcony'))
+  assert.equal(eastTargets[0], 'east')
+  assert.ok(eastTargets.includes('east-left') && eastTargets.includes('east-right'))
+  const entryTargets = decorStationsFor(h, p, roomCenter('entry'))
+  assert.equal(entryTargets[0], 'living-entry')
+  assert.ok(entryTargets.includes('living'))
+  const dressTargets = decorStationsFor(h, p, roomCenter('dress'))
+  assert.equal(dressTargets[0], 'master')
+  assert.ok(dressTargets.includes('master-window'))
+  const pantryTargets = decorStationsFor(h, p, roomCenter('pantry'))
+  assert.equal(pantryTargets[0], 'kitchen')
+  // Outside-plan staged items should not trigger wasted room renders.
+  assert.deepEqual(decorStationsFor(h, p, { ...create('strelitzia'), x: 1000, y: h.d + 2000 }), [])
 })
 
 test('Blender Cycles stdout parser extracts station, sample progress and remaining time', () => {
