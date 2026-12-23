@@ -1,4 +1,4 @@
-import { align, clearance, members, transform } from './arrange.ts'
+import { align, clearance, isOutside, members, stageOutside, transform } from './arrange.ts'
 import { Lock, LockOpen, EyeOff, FlipHorizontal2, Group } from 'lucide-react'
 import { LightingPanel } from './LightingPanel.tsx'
 import { times } from './lighting.ts'
@@ -285,7 +285,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const [guide, setGuide] = useState<Guide>()
   useEffect(()=>{setGuide(undefined)},[tool,house,items])
   const audit = useMemo(
-    () => auditItems(house,items),
+    () => auditItems(house,items).filter((a) => !(a.issues.length === 1 && a.issues[0] === '집 경계를 벗어났어요' && isOutside(a.item, house))),
     [items, house],
   )
   const issues = audit.map(a=>a.item)
@@ -423,24 +423,18 @@ function App({ start, problem }: { start: Project; problem: string }) {
       return
     }
     let next = asset?instantiate(asset):create(k)
-    const original = referenceHome.rooms.find((r) => inside(next, r))
     if (project.mirrored) next = reflectItem(next, referenceHome.w)
     if (p) next = align({ ...next, ...p },items,snapSize,house,stick)
-    else {
-      const old = items.filter((it) => it.kind === k).length
-      const dest = house.rooms.find((r) => r.id === original?.id)
-      if (dest && original) {
-        next.x += dest.x - (project.mirrored ? referenceHome.w - original.x : original.x)
-        next.y += dest.y - original.y
-      }
-      next.x += old * (project.mirrored ? -130 : 130)
-      next.y += old * 130
-    }
+    else next = stageOutside(next, items, house)
     const placed=revise({ items: [...items, next] })
     if(register&&asset)placed.assets=[asset,...(project.assets??[])]
     commit(placed)
     choose(next.id)
     ceiling(false)
+    if (!p && mode !== 'walk') {
+      requestAnimationFrame(() => view.current?.reveal(next))
+      toast('도면 밖에 배치했어요. 클릭해서 집 안으로 옮기세요.')
+    }
   }
   function duplicate() {
     if (!f) return

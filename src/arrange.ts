@@ -1,6 +1,46 @@
-import { offset, type House } from './architecture.ts'
+import { corners, offset, type House, type Rect } from './architecture.ts'
 import { inspect, intersects, snap } from './checks.ts'
 import { itemZ, type Item } from './project.ts'
+
+export function isOutside(item: Rect, house: House) {
+  return !house.rooms.some((r) => intersects(item, r))
+}
+export function stageOutside(item: Item, items: Item[], house: House): Item {
+  const pts = corners({ ...item, x: 0, y: 0 })
+  const hw = Math.max(...pts.map((p) => Math.abs(p.x)))
+  const hd = Math.max(...pts.map((p) => Math.abs(p.y)))
+  const gap = 360
+  const startY = house.d + 920
+  const maxRight = Math.max(house.w, hw * 2)
+  const staged = items.filter((other) => other.id !== item.id && isOutside(other, house))
+  const pad = (r: Rect, m: number): Rect => ({ ...r, w: r.w + m * 2, d: r.d + m * 2 })
+  let rowTop = startY
+  for (let row = 0; row < 40; row++) {
+    let cursorX = 0
+    let rowMaxBottom = rowTop + hd * 2
+    while (cursorX + hw * 2 <= maxRight + 0.5 || cursorX === 0) {
+      const candidate: Item = {
+        ...item,
+        x: Math.round(cursorX + hw),
+        y: Math.round(rowTop + hd),
+      }
+      const padded = pad(candidate, gap / 2)
+      const blocker = staged.find((other) => intersects(padded, other))
+      if (!blocker && isOutside(candidate, house) && candidate.x <= 50000 && candidate.y <= 30000) {
+        return candidate
+      }
+      if (blocker) {
+        const bp = corners(blocker)
+        cursorX = Math.max(cursorX + 100, Math.max(...bp.map((p) => p.x)) + gap)
+        rowMaxBottom = Math.max(rowMaxBottom, Math.max(...bp.map((p) => p.y)))
+      } else {
+        cursorX += Math.max(hw * 2, 400) + gap
+      }
+    }
+    rowTop = rowMaxBottom + gap
+  }
+  return { ...item, x: Math.round(hw), y: Math.round(startY + hd) }
+}
 
 export function members(items: Item[], f: Item, extra: string[] = []) {
   const ids = new Set([f.id, ...extra])

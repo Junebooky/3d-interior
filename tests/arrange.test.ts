@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { align, clearance, members, transform } from '../src/arrange.ts'
-import { create, initial, parse } from '../src/project.ts'
-import { build } from '../src/architecture.ts'
-import { inspect } from '../src/checks.ts'
+import { align, clearance, isOutside, members, stageOutside, transform } from '../src/arrange.ts'
+import { create, initial, parse, catalog } from '../src/project.ts'
+import { build, defaults } from '../src/architecture.ts'
+import { inspect, intersects } from '../src/checks.ts'
 import { revision } from '../src/tour-data.ts'
 
 test('editor metadata survives a round trip without invalidating approved panoramas', () => {
@@ -57,4 +57,20 @@ test('flush edit measures unrounded clearance for a fractional footprint', () =>
   const check = inspect({ ...f, ...p }, [f], h)
   assert.equal(check.gaps[0], 0)
   assert.ok(!check.issues.some((m) => m.includes('겹침')))
+})
+test('newly added furniture stages outside the building footprint with zero overlaps', () => {
+  for (const mirrored of [false, true]) {
+    const h = build(defaults, {}, mirrored)
+    const items = [...initial().layouts[0].items]
+    const staged: typeof items = []
+    for (const [kind] of catalog.slice(0, 24)) {
+      const next = stageOutside(create(kind), items, h)
+      assert.equal(isOutside(next, h), true, `${kind} should be strictly outside building (mirrored=${mirrored})`)
+      for (const prev of staged) {
+        assert.equal(intersects(next, prev), false, `${kind} overlapped ${prev.kind}`)
+      }
+      staged.push(next)
+      items.push(next)
+    }
+  }
 })

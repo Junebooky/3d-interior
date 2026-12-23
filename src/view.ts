@@ -1,3 +1,4 @@
+import { isOutside } from './arrange.ts'
 import { lightingProfile } from './lighting.ts'
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -40,7 +41,7 @@ import {
   type DoorRig,
   type Mode,
 } from './geometry.ts'
-import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, itemZ, type Layout } from './project.ts'
+import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, itemZ, type Item, type Layout } from './project.ts'
 import { ResidentSim } from './residents.ts'
 import type { MapPose } from './map-data.ts'
 export type ViewState = {
@@ -471,6 +472,62 @@ export class View {
     this.roomMotion=undefined
     if (this.state.mode === 'walk') this.walk.zoom = clamp(this.walk.zoom * mult, 0.6, 3)
     else this.scale = clamp(this.scale * mult, 0.48, 7)
+    this.request()
+  }
+  reveal(item: Item) {
+    if (!this.state || this.state.mode === 'walk' || !this.width || !this.height) return
+    this.roomMotion = undefined
+    const baseZ = item.kind === 'rug' ? 0 : itemZ(item)
+    const samplePts = [
+      ...corners(item).map((p) => this.project(p, baseZ)),
+      ...corners(item).map((p) => this.project(p, baseZ + item.h)),
+    ]
+    const padL = 72,
+      padT = 86,
+      padB = 82,
+      padR = Math.min(340, this.width * 0.28)
+    const minX = Math.min(...samplePts.map((p) => p.x)),
+      maxX = Math.max(...samplePts.map((p) => p.x))
+    const minY = Math.min(...samplePts.map((p) => p.y)),
+      maxY = Math.max(...samplePts.map((p) => p.y))
+    if (
+      minX >= padL &&
+      maxX <= this.width - padR &&
+      minY >= padT &&
+      maxY <= this.height - padB
+    )
+      return
+    const allPts = [
+      { x: 0, y: 0 },
+      { x: this.state.house.w, y: 0 },
+      { x: this.state.house.w, y: this.state.house.d },
+      { x: 0, y: this.state.house.d },
+      ...corners(item),
+    ]
+    const cx = (Math.min(...allPts.map((p) => p.x)) + Math.max(...allPts.map((p) => p.x))) / 2
+    const cy = (Math.min(...allPts.map((p) => p.y)) + Math.max(...allPts.map((p) => p.y))) / 2
+    this.target = { x: cx, y: cy }
+    const availW = Math.max(200, this.width - padL - padR)
+    const availH = Math.max(200, this.height - padT - padB)
+    for (let step = 0; step < 8; step++) {
+      this.orient()
+      const cur = [
+        ...corners(item).map((p) => this.project(p, baseZ)),
+        ...corners(item).map((p) => this.project(p, baseZ + item.h)),
+      ]
+      const w = Math.max(...cur.map((p) => p.x)) - Math.min(...cur.map((p) => p.x))
+      const h = Math.max(...cur.map((p) => p.y)) - Math.min(...cur.map((p) => p.y))
+      const out =
+        Math.min(...cur.map((p) => p.x)) < 24 ||
+        Math.max(...cur.map((p) => p.x)) > this.width - 24 ||
+        Math.min(...cur.map((p) => p.y)) < 24 ||
+        Math.max(...cur.map((p) => p.y)) > this.height - 24
+      if (!out && w <= availW && h <= availH) break
+      const nextScale = Math.max(0.48, this.scale * 0.85)
+      if (nextScale === this.scale) break
+      this.scale = nextScale
+    }
+    this.orient()
     this.request()
   }
   applyLighting() {
@@ -1022,6 +1079,30 @@ export class View {
       if (mode === '2D' || selected || selectedBuiltIn || hit || this.activeDoor === door.id)
         arc(door, hit ? red : '#866c48')
       if(hit)for(const f of hits)collisionItems.add(f.id)
+    }
+    const stagedItems = layout.items.filter(
+      (f) => !this.state.hidden?.includes(f.id) && isOutside(f, house),
+    )
+    if (stagedItems.length > 0 && !this.state.guide) {
+      const allStagedCorners = stagedItems.flatMap((f) => corners(f))
+      const pad = 180
+      const sx0 = Math.min(...allStagedCorners.map((p) => p.x)) - pad
+      const sx1 = Math.max(...allStagedCorners.map((p) => p.x)) + pad
+      const sy0 = Math.min(...allStagedCorners.map((p) => p.y)) - pad
+      const sy1 = Math.max(...allStagedCorners.map((p) => p.y)) + pad
+      path(
+        [
+          { x: sx0, y: sy0 },
+          { x: sx1, y: sy0 },
+          { x: sx1, y: sy1 },
+          { x: sx0, y: sy1 },
+          { x: sx0, y: sy0 },
+        ],
+        '#64748b',
+        '#e2e8f028',
+        true,
+      )
+      tag({ x: (sx0 + sx1) / 2, y: sy0 - 110 }, '배치 대기 · 도면 밖', '#334155', '#fffffff0', 11, '#cbd5e1')
     }
     for(const f of layout.items.filter(f=>collisionItems.has(f.id) && !this.state.hidden?.includes(f.id))) {
       const outline=corners(f)
