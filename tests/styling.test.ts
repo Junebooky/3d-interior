@@ -78,3 +78,36 @@ test('seating advice uses real edge distance even if both items are rotated', ()
   ]
   assert.equal(studyRoom(h, l, room).seatingGap, 430)
 })
+
+test('bath-only styling preserves furniture and fixtures while clearing stale tile quotes', () => {
+  const p = initial(),
+    l = p.layouts[0]
+  l.style.bath = { ...defaultBath(), shelfDepth: 150 }
+  p.samples = [
+    {
+      target: 'paper',
+      id: 'my-paper',
+      sku: '',
+      name: 'my paper',
+      color: '#ededed',
+      rate: '',
+      size: '300x600',
+      image: '',
+      url: '',
+    },
+  ]
+  l.assigned = { paper: 'my-paper', wall: 'old-tile', floor: 'old-floor' }
+  l.brief = { wallRate: '5000', floorRate: '5500', paper: 'my paper' }
+  const before = JSON.stringify(l)
+  for (const pal of palettes) {
+    const next = styledLayout(l, pal, { walls: false, floor: false, light: false, bath: true })
+    assert.equal(next.style.bath?.shelfDepth, 150)
+    assert.equal(next.style.wall, l.style.wall)
+    assert.equal(next.style.bath?.wallColor, pal.wall)
+    assert.deepEqual(next.items, l.items)
+    assert.deepEqual(next.assigned, { paper: 'my-paper' })
+    assert.deepEqual(next.brief, { paper: 'my paper' })
+    parse(JSON.stringify({ ...p, layouts: [next], active: 0 }))
+  }
+  assert.equal(JSON.stringify(l), before)
+})

@@ -51,3 +51,15 @@ test('reject unsupported material links, images and dangling selections', () => 
   p.layouts[p.active].assigned = { floor: sample.id }
   assert.throws(() => parse(JSON.stringify(p)))
 })
+import { materialCatalog } from '../src/materialCatalog.ts'
+test('manufacturer references can be registered and applied to both bathroom surfaces and wallpaper', () => {
+  const p = initial(),
+    h = build(p.config),
+    layout = p.layouts[0]
+  p.samples = materialCatalog.map((v, i) => ({ ...v, id: 'ref' + i, image: '', rate: '' }))
+  for (const sample of p.samples) Object.assign(layout, installSample(layout, h, sample, defaultBath()))
+  const l = parse(JSON.stringify(p)).layouts[0]
+  assert.equal(l.style.bath?.wallTileSize, '300x600')
+  assert.equal(l.style.bath?.floorTileSize, '600x600')
+  assert.ok(l.brief?.paper?.includes('PR033-01'))
+})

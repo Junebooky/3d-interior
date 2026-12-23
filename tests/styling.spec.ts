@@ -12,7 +12,7 @@ test('style previews only modify a new layout and leave furniture and VR sources
   await b('우리 집').click()
   await p.locator('button.card').nth(1).click()
   await b('스타일링').click()
-  await expect(p.locator('.styleGrid button')).toHaveCount(6)
+  await expect(p.locator('.styleGrid button')).toHaveCount(12)
   await p.getByLabel('분석 공간').selectOption('master')
   await p.getByText('공간별 제안과 계산 기준').click()
   await expect(p.locator('.stylist')).toContainText('수직 수납')

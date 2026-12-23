@@ -1,6 +1,6 @@
 import { corners, type House, type Room, type Rect } from './architecture.ts'
 import { inside, inspect, intersects, walkable } from './checks.ts'
-import { hasLampLight, itemZ, type Item, type Layout, type Style } from './project.ts'
+import { defaultBath, hasLampLight, itemZ, type Item, type Layout, type Style } from './project.ts'
 import { manualFinish } from './samples.ts'
 
 // Styling suggestions from the supplied home-styling brief. They are not construction tolerances.
@@ -77,6 +77,78 @@ export const palettes = [
     pair: '웜 화이트 커튼 · 모카 러그',
     materials: ['월넛', '브러시드 스테인리스'],
   },
+  {
+    name: '모던 호텔',
+    wall: '#ded7ca',
+    oak: '#93765f',
+    ceiling: '#fff9f0',
+    wallFinish: 'silk',
+    light: 0.95,
+    warm: 0.32,
+    accent: '#b39860',
+    pair: '샴페인 커튼 · 황동 스탠드',
+    materials: ['트라버틴', '월넛'],
+  },
+  {
+    name: '모던 클래식',
+    wall: '#f5eee2',
+    oak: '#b8946f',
+    ceiling: '#fffcf5',
+    wallFinish: 'wainscot',
+    light: 1.05,
+    warm: 0.23,
+    accent: '#766353',
+    pair: '아이보리 커튼 · 골드 프레임',
+    materials: ['린넨', '트라버틴'],
+  },
+  {
+    name: '내추럴',
+    wall: '#faf7ec',
+    oak: '#d7c19c',
+    ceiling: '#fffefa',
+    wallFinish: 'linen',
+    light: 1.12,
+    warm: 0.17,
+    accent: '#718661',
+    pair: '올리브 나무 · 라탄 바구니',
+    materials: ['내추럴 오크', '린넨'],
+  },
+  {
+    name: '모노톤',
+    wall: '#e6e7e7',
+    oak: '#96918c',
+    ceiling: '#ffffff',
+    wallFinish: 'paint',
+    light: 1.08,
+    warm: 0.03,
+    accent: '#313235',
+    pair: '차콜 러그 · 블랙 프레임',
+    materials: ['대형 포세린', '브러시드 스테인리스'],
+  },
+  {
+    name: '미드센추리',
+    wall: '#efe5d2',
+    oak: '#986445',
+    ceiling: '#fff7e8',
+    wallFinish: 'paint',
+    light: 1,
+    warm: 0.28,
+    accent: '#b25331',
+    pair: '테라코타 액자 · 카멜 가죽',
+    materials: ['월넛', '모루 유리'],
+  },
+  {
+    name: '하이엔드 미니멀',
+    wall: '#f3f2ee',
+    oak: '#cfc3b2',
+    ceiling: '#fffefa',
+    wallFinish: 'paint',
+    light: 1.11,
+    warm: 0.1,
+    accent: '#8e8981',
+    pair: '오프화이트 러그 · 스톤 오브제',
+    materials: ['대형 포세린', '플라스터'],
+  },
 ] as const
 export const materialIdeas = {
   '내추럴 오크': '마루와 TV장 중 한 곳에 밝은 나뭇결을 써 보세요.',
@@ -91,7 +163,7 @@ export const materialIdeas = {
   '수공예풍 타일': '색 편차가 있는 타일은 세면대 뒤 한 면부터 검토하세요.',
 }
 export type Palette = (typeof palettes)[number]
-export type Scope = { walls: boolean; floor: boolean; light: boolean }
+export type Scope = { walls: boolean; floor: boolean; light: boolean; bath?: boolean }
 export function styledLayout(layout: Layout, p: Palette, scope: Scope): Layout {
   const patch: Partial<Style> = {}
   if (scope.walls)
@@ -103,7 +175,35 @@ export function styledLayout(layout: Layout, p: Palette, scope: Scope): Layout {
     })
   if (scope.floor) patch.oak = p.oak
   if (scope.light) Object.assign(patch, { light: p.light, warm: p.warm })
-  const next = { ...layout, ...manualFinish(layout, patch) }
+  if (scope.bath) {
+    const stone = ['모던 호텔', '콰이어트 럭셔리', '모던 클래식'].includes(p.name)
+    const cool = ['모노톤', '모던 그레이지'].includes(p.name)
+    patch.bath = {
+      ...(layout.style.bath ?? defaultBath()),
+      wallColor: p.wall,
+      floorColor: p.oak,
+      groutColor: p.ceiling,
+      wallTile: stone ? 'marble' : p.name === '미드센추리' ? 'subway' : 'porcelain',
+      wallTileSize:
+        stone || p.name === '하이엔드 미니멀'
+          ? '600x1200'
+          : p.name === '미드센추리'
+            ? '300x600'
+            : '600x600',
+      floorTile: p.name === '미드센추리' ? 'terrazzo' : 'porcelain',
+      hardware: stone ? 'gold' : cool ? 'black' : 'nickel',
+      ledKelvin: p.warm >= 0.2 ? 3000 : 4000,
+      wallImage: undefined,
+      floorImage: undefined,
+    }
+  }
+  const next = { ...layout, ...manualFinish(layout, patch, scope.bath ? ['wall', 'floor'] : []) }
+  if (scope.bath && next.brief) {
+    delete next.brief.wall
+    delete next.brief.floor
+    delete next.brief.wallRate
+    delete next.brief.floorRate
+  }
   if (scope.walls && next.brief) delete next.brief.paper
   return next
 }

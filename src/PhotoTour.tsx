@@ -1,3 +1,5 @@
+import {PanoramaSplit} from './PanoramaSplit.tsx'
+import {useTourCloud} from './useTourCloud.tsx'
 import { isDecor } from './decor.ts'
 import { TourPosition } from './TourPosition.tsx'
 import { capture360, reference } from './tour-reference.ts'
@@ -204,6 +206,7 @@ function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:
     label={stationName(point.id)} note={stale?'촬영 당시 도면':'촬영 지점 이동'} />
 }
 export function PhotoTour({
+  cloudOwner,
   decorJob,
   project,
   pin,
@@ -211,6 +214,7 @@ export function PhotoTour({
   live,
 }: {
   project: Project
+  cloudOwner?:string
   decorJob:{generation:number;status:string}
   pin:(point:{room:string;x:number;y:number})=>void
   close: () => void
@@ -227,8 +231,9 @@ export function PhotoTour({
   const [request,ask]=useState<StationId>()
   const [loaded, found] = useState(false)
   const [failedLive,setFailedLive]=useState('')
-  const [compareMode,setCompareMode]=useState<'candidate'|'previous'|''>('')
-  const [compareSide,setCompareSide]=useState<'before'|'after'>('before')
+  const [compareMode,setCompareMode]=useState<'candidate'|'previous'|'layout'|''>('')
+  const [otherLayout,compareLayout]=useState<{name:string;cap:Capture}>()
+  const [compareSide,setCompareSide]=useState<'before'|'after'|'split'>('before')
   const preserveView=useRef<{yaw:number;pitch:number;zoom:number}|null>(null)
   const [entries, update] = useState<Partial<Record<StationId, Entry>>>({}),
     [artifactShots, setArtifactShots] = useState<Partial<Record<StationId, Capture>>>({}),
@@ -275,7 +280,8 @@ export function PhotoTour({
     ?? (artifactShots[z]?.rev===rev && (rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
     ?? (decorShots[z]?.rev===rev ? decorShots[z] : undefined)
     ?? ((rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
-  const localArtifact = artifactFor(id)
+  const remote = useTourCloud(cloudOwner,project,id,rev,approved,blobToCapture,c=>{preview(c);edit(false);warn('')})
+  const localArtifact = remote.image ?? artifactFor(id)
   // Revision changes mark a photograph stale; they must never replace an approved image.
   const activeCapture = draft ?? approved ?? localArtifact ?? (original[id] ? undefined : liveCap)
   const usingLocalArtifact = !draft && !approved && !!localArtifact
@@ -297,10 +303,10 @@ export function PhotoTour({
   const allCameras=useMemo(()=>destinations.filter(v=>sameMapGeometry(v.plan,plan)).map(v=>v.camera),[destinations,plan])
   const roomId=stationRoom(id)
   const matches=(c:Camera)=>planned.some(v=>v.id===c.id&&v.x===c.x&&v.y===c.y&&v.height===c.height)
-  const missing=planned.filter(c=>stationRoom(c.id)===roomId&&detail(c.id)&&!approvedCapture(entries[c.id],c.id)&&!candidateFor(c.id)&&!artifactShots[c.id]).map(c=>c.id)
+  const missing=planned.filter(c=>stationRoom(c.id)===roomId&&detail(c.id)&&!approvedCapture(entries[c.id],c.id)&&!candidateFor(c.id)&&!artifactShots[c.id]&&!remote.available(c.id)).map(c=>c.id)
   const roomStations=destinations.filter(v=>stationRoom(v.camera.id)===roomId)
-  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link)&&(!detail(link)||!!approvedCapture(entries[link],link)||!!artifactShots[link]||!!candidateFor(link)))
-  const alternative=compareMode==='candidate'?entry?.candidate:compareMode==='previous'?entry?.previous:undefined
+  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link)&&(!detail(link)||!!approvedCapture(entries[link],link)||!!artifactShots[link]||!!candidateFor(link)||remote.available(link)))
+  const alternative=compareMode==='layout'?otherLayout?.cap:compareMode==='candidate'?entry?.candidate:compareMode==='previous'?entry?.previous:undefined
   const canCompare=(c?:Capture)=>!!c&&c.image!==activeCapture?.image&&!!(activeCapture||original[id])&&comparableViews(point,c.camera)&&sameMapGeometry(plan,c.plan)
   const compared=canCompare(alternative)?alternative:undefined
   const shownCapture=compareSide==='after'&&compared?compared:activeCapture
@@ -330,7 +336,7 @@ export function PhotoTour({
       queued.current = next
       return
     }
-    if (next!==id && detail(next) && !previewOnly && !approvedCapture(entries[next],next) && !candidateFor(next) && !artifactShots[next]){
+    if (next!==id && detail(next) && !previewOnly && !approvedCapture(entries[next],next) && !candidateFor(next) && !artifactShots[next] && !remote.available(next)){
       warn('')
       ask(next)
       return
@@ -544,6 +550,7 @@ export function PhotoTour({
     busy(true)
     try {
       await saveTour(key(targetZone), change)
+      if(remote.auto && draft && change.current===draft && draft.rev===rev && (draft.source==='blender'||draft.source==='imported'))void remote.upload(draft)
       update((prev) => ({ ...prev, [targetZone]: change }))
       if (targetZone === id) {
         preview(undefined)
@@ -622,10 +629,10 @@ export function PhotoTour({
       setRenderMsg('')
     }
   }
-  const switchComparison=(side:'before'|'after')=>{
+  const switchComparison=(side:'before'|'after'|'split')=>{
     if(loading||!compared||side===compareSide)return
     const v=viewer.current
-    if(v){const p=v.getPosition();preserveView.current={yaw:p.yaw,pitch:p.pitch,zoom:v.getZoomLevel()}}
+    if(v&&(side==='after'||compareSide==='after')){const p=v.getPosition();preserveView.current={yaw:p.yaw,pitch:p.pitch,zoom:v.getZoomLevel()}}
     setCompareSide(side)
   }
   const toLive=(headset:boolean)=>{
@@ -662,7 +669,7 @@ export function PhotoTour({
       ? (approved.source === 'blender' ? '등록 이미지 · Blender' : approved.source === 'imported' ? '등록 이미지 · 사용자 승인' : '등록 이미지 · 출처 미확인') +
         (stale ? ' · 갱신 필요' : ' · ' + layout.name)
       : usingLocalArtifact
-        ? 'Blender Cycles · ' + layout.name + (stale ? ' · 갱신 필요' : '')
+        ? remote.image ? '클라우드 원본 · ' + layout.name : 'Blender Cycles · ' + layout.name + (stale ? ' · 갱신 필요' : '')
         : usingLiveCapture
           ? '실시간 360° · 임시 3D'
           : 'Blender · 기본 시안 A' + (stale ? ' · 갱신 필요' : '')
@@ -680,6 +687,7 @@ export function PhotoTour({
     >
       <div className="tourFrame" aria-busy={loading || needAutoLive}>
         <div className="tourImage" ref={host} />
+        {compared&&compareSide==='split'&&!loading&&<PanoramaSplit primary={viewer} image={compared.image}/>}
         {positioning && (
           <div className="tourPinShade">
             <TourPosition
@@ -765,7 +773,7 @@ export function PhotoTour({
               </button>
               <div>
                 <strong>{stationName(id)}</strong>
-                <span>{renderMsg || (decorShot && approved && stale ? '소품 4K 준비 완료 · 이미지 관리에서 검토' : decorJob.status && !decorShot && !compareMode && !draft && !decorJob.status.endsWith('완료') ? decorJob.status : headingStatus)}</span>
+                <span>{renderMsg || (remote.working?'클라우드 원본 처리 중':remote.message && !settings ? remote.message : '') || (decorShot && approved && stale ? '소품 4K 준비 완료 · 이미지 관리에서 검토' : decorJob.status && !decorShot && !compareMode && !draft && !decorJob.status.endsWith('완료') ? decorJob.status : headingStatus)}</span>
               </div>
             </div>
             <div className="tourTools tourGlass">
@@ -821,11 +829,12 @@ export function PhotoTour({
             )}
             {!draft&&!settings&&!compareMode&&roomStations.length>0&&<div className="tourStations tourGlass" role="group" aria-label="공간 내 촬영 지점">
               <button disabled={loading||saving||blenderBusy||!loaded||!planned.some(c=>c.id===roomId)} onClick={()=>{warn('');position(true)}}>＋ 시점 추가<small>5 cm 단위</small></button>
-              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)?'등록 이미지':artifactFor(c.id)?'Blender':original[c.id]?'등록 이미지':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
+              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)?'등록 이미지':remote.available(c.id)?'클라우드':artifactFor(c.id)?'Blender':original[c.id]?'등록 이미지':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
             </div>}
             {!draft&&!settings&&compareMode&&compared&&<div className="tourCompare tourGlass" role="group" aria-label="동일 시점 비교">
               <button disabled={loading} aria-pressed={compareSide==='before'} onClick={()=>switchComparison('before')}>기준 이미지</button>
-              <button disabled={loading} aria-pressed={compareSide==='after'} onClick={()=>switchComparison('after')}>{compareMode==='previous'?'이전 이미지':'참고 렌더'}</button>
+              <button disabled={loading} aria-pressed={compareSide==='after'} onClick={()=>switchComparison('after')}>{compareMode==='layout'?otherLayout?.name:compareMode==='previous'?'이전 이미지':'참고 렌더'}</button>
+              <button disabled={loading} aria-pressed={compareSide==='split'} onClick={()=>switchComparison('split')}>좌우 분할</button>
               <button disabled={loading} aria-label="비교 닫기" onClick={()=>{switchComparison('before');setCompareMode('')}}><X/></button>
             </div>}
             {!draft && !compareMode && (
@@ -871,6 +880,14 @@ export function PhotoTour({
                     <X />
                   </button>
                 </div>
+                {remote.panel}
+                {!!(activeCapture||original[id])&&remote.comparisons.map(({name,load,key})=>
+                  <button key={key} disabled={loading||saving||blenderBusy||remote.working} onClick={async()=>{
+                    const cap=await load()
+                    if(!cap)return
+                    if(!canCompare(cap)){warn('도면이나 시점이 달라 비교할 수 없어요.');return}
+                    compareLayout({name,cap});setCompareMode('layout');setCompareSide('split');edit(false)
+                  }}>{name} · 같은 위치에서 비교</button>)}
                 <p>
                   {usingLiveCapture
                     ? '등록 이미지가 없어 임시 3D 화면을 표시해요. 실사 파노라마를 등록해 주세요.'
@@ -1037,16 +1054,17 @@ export function PhotoTour({
                     등록 이미지 복원
                   </button>
                 )}
-                <small>등록 이미지는 이 브라우저에 저장됩니다.</small>
+                <small>{cloudOwner?'이 기기의 승인본은 클라우드 원본보다 먼저 표시돼요.':'이 브라우저에 저장돼요. 기기 간 공유는 저장 메뉴에서 시안을 먼저 동기화하세요.'}</small>
               </section>
             )}
             {draft && (
               <div className="tourReview tourGlass">
+                {cloudOwner&&draft.rev===rev&&(draft.source==='blender'||draft.source==='imported')&&<label className="tourAuto"><input type="checkbox" checked={!!remote.auto} onChange={e=>remote.toggle(e.target.checked)}/>원본 동기화</label>}
                 <button disabled={saving} onClick={reset}>
                   취소
                 </button>
                 <button
-                  disabled={saving || loading || broken}
+                  disabled={saving || loading || broken || remote.working}
                   onClick={() => save({ ...entry, current: draft, previous: draft.image === entry?.current?.image ? entry?.previous : entry?.current, candidate: draft.image === entry?.candidate?.image ? undefined : entry?.candidate })}
                 >
                   <Check />

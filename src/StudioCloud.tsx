@@ -8,7 +8,9 @@ export function useStudioCloud({
   project,
   apply,
   visible,
+  touring,
 }: {
+  touring: boolean
   project: Project
   apply: (p: Project) => void
   visible: boolean
@@ -25,6 +27,8 @@ export function useStudioCloud({
   current.current = project
   const running = useRef(false)
   const epoch = useRef(0)
+  const inTour = useRef(touring)
+  inTour.current = touring
   const owner = user?.id
   const baseline = useRef<Base | undefined>(undefined)
   useEffect(() => {
@@ -74,10 +78,11 @@ export function useStudioCloud({
         }
         rev = next
       } else if (flow === 'pull') {
+        if (inTour.current) return choose()
         const p = await fetchProject(owner, action === 'restore' ? target : rev, action === 'restore')
         const pulledHash = await fingerprint(p)
         if (!live()) return
-        if (current.current !== local) return choose()
+        if (current.current !== local || inTour.current) return choose()
         savedHash = action === 'restore' ? '' : pulledHash
         if (pulledHash !== hash || action === 'restore') applyLatest.current(p)
       }
@@ -124,7 +129,7 @@ export function useStudioCloud({
     }
   }, [owner])
   useEffect(() => {
-    if (!owner || phase !== 'ready') return
+    if (!owner || phase !== 'ready' || touring) return
     const check = () => {
       if (!document.hidden) void sync()
     }
@@ -138,7 +143,7 @@ export function useStudioCloud({
       window.removeEventListener('focus', check)
       window.removeEventListener('online', check)
     }
-  }, [project, owner, phase])
+  }, [project, owner, phase, touring])
   useEffect(() => {
     if (!visible || !owner || !remote) return
     let alive = true
@@ -164,7 +169,8 @@ export function useStudioCloud({
           ? '동기화 중'
           : '클라우드 v' + remote
     : ''
-  if (!visible) return { label, panel: null }
+  const tourOwner = phase === 'ready' ? owner : undefined
+  if (!visible) return { label, panel: null, tourOwner }
   const panel = (
     <section className="studioCloud">
       <h3>기기 간 동기화</h3>
@@ -198,8 +204,8 @@ export function useStudioCloud({
           }}
         >
           <p>
-            로컬과 웹에서 같은 이메일로 로그인하세요. 시안과 가구, 마감 정보를 동기화해요. VR 이미지는 이
-            기기에 보관해요.
+            로컬과 웹에서 같은 이메일로 로그인하세요. 시안과 가구, 마감 정보를 동기화해요. 실사 VR에서는
+            승인한 원본도 동기화할 수 있어요.
           </p>
           <input
             required
@@ -275,5 +281,5 @@ export function useStudioCloud({
       <p role="status">{message}</p>
     </section>
   )
-  return { panel, label }
+  return { panel, label, tourOwner }
 }

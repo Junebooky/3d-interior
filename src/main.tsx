@@ -747,7 +747,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     compare(imgs)
   }
   const sync = useStudioCloud({
-    project, visible:tool==='files',
+    project, visible:tool==='files',touring:photos,
     apply:p=>{
       commit(p)
       enable(true)
@@ -773,6 +773,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     <main className={panel ? 'with-panel' : ''}>
       {photos && (
         <PhotoTour
+          cloudOwner={sync.tourOwner}
           decorJob={decorJob}
           project={project}
           pin={pt=>commit(revise({vrPins:[...(layout.vrPins??[]),pt]}))}

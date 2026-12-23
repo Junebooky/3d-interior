@@ -1,3 +1,4 @@
+import { materialCatalog } from './materialCatalog.ts'
 import { analyze } from './analysis.ts'
 import { productUrl } from './product-links.ts'
 import { useRef, useState } from 'react'
@@ -202,6 +203,40 @@ export function SampleLibrary({
           </button>
         ))}
       </div>
+      <details className="productLibrary">
+        <summary>{targetNames[draft.target]} 제품 목록</summary>
+        <p>
+          색상은 근사치예요. 제품 선택 후 실물 사진과 단가를 보완하세요. 타일은 시공 부위 적합성을
+          확인하세요.
+        </p>
+        {materialCatalog
+          .filter((v) => v.target === draft.target)
+          .map((v) => (
+            <div key={v.sku}>
+              <button
+                disabled={busy}
+                aria-pressed={draft.sku === v.sku}
+                onClick={() => {
+                  set({ ...blank(), ...v })
+                  error('')
+                  notify('자재 정보를 채웠어요. 등록 전 규격과 색상을 확인하세요.')
+                  if (fileRef.current) fileRef.current.value = ''
+                }}
+              >
+                <i style={{ background: v.color }} />
+                <span>
+                  {v.name}
+                  <small>
+                    {v.sku} {v.target !== 'paper' && v.size + ' mm'}
+                  </small>
+                </span>
+              </button>
+              <a href={v.url} target="_blank" rel="noopener noreferrer">
+                출처
+              </a>
+            </div>
+          ))}
+      </details>
       <label>
         자재 이름
         <input

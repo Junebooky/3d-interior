@@ -30,6 +30,7 @@ export function Styling({
     walls: !layout.assigned?.paper && !layout.style.wallImage,
     floor: true,
     light: true,
+    bath: false,
   })
   const rooms = roomList(house)
   const room = rooms.find((v) => v.id === zone) ?? rooms[0]
@@ -146,6 +147,7 @@ export function Styling({
             ['walls', '벽지·천장'],
             ['floor', '마루'],
             ['light', '조명'],
+            ['bath', '욕실 2곳'],
           ] as const
         ).map(([key, title]) => (
           <label key={key}>
@@ -163,7 +165,12 @@ export function Styling({
           </label>
         ))}
       </div>
-      <p>가구와 부분 마감, 욕실은 유지해요. 소품과 소재 제안은 참고용이에요.</p>
+      <p>
+        가구와 부분 마감은 유지해요.{' '}
+        {scope.bath
+          ? '두 욕실에 같은 타일과 수전 색을 적용하고 새 시안의 기존 타일 품목과 단가를 비워요.'
+          : '욕실은 그대로 유지해요.'}
+      </p>
       {scope.walls && (layout.assigned?.paper || layout.style.wallImage || layout.brief?.paper) && (
         <p>새 시안에서는 기존 벽지 사진과 품목 연결을 해제해요.</p>
       )}
