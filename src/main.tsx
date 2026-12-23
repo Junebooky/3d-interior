@@ -1,3 +1,5 @@
+import { LightingPanel } from './LightingPanel.tsx'
+import { times } from './lighting.ts'
 import {useStudioCloud} from './StudioCloud.tsx'
 import {useDecorRender} from './useDecorRender.ts'
 import { Styling, type TryStyle } from './Styling.tsx'
@@ -261,7 +263,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const issues = audit.map(a=>a.item)
   const [trial,showTrial]=useState<TryStyle>()
   useEffect(()=>{showTrial(undefined)},[layout,tool])
-  const proposed=useMemo(()=>tool==='styling'&&trial?styledLayout(layout,trial.palette,trial.scope):undefined,[trial,layout,tool])
+  const [lighting, previewLight]=useState<Style>()
+  useEffect(()=>previewLight(undefined),[layout,tool])
+  const lightTrial=tool==='light' && lighting ? {...layout,style:lighting} : undefined
+  const stylePreview=useMemo(()=>tool==='styling'&&trial?styledLayout(layout,trial.palette,trial.scope):undefined,[trial,layout,tool])
+  const proposed=lightTrial??stylePreview
   const info: ViewState = {
     house,
     mode,
@@ -337,6 +343,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     choose()
     if (t === tool) return
     if (mode === 'walk' && ['lib', 'meter'].includes(t)) setMode('3D')
+    if(t==='light' && mode==='2D')setMode('3D')
     if (t === 'meter') {
       setVrMode(false)
       setMode('2D')
@@ -819,13 +826,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <Redo2 />
           </button>
         </div>
-        <span className="status">
+        <span className="status" title="이 기기의 브라우저 저장 상태">
           <CloudCheck />
           {status === '저장됨' && savedProject.current !== project ? '저장 중' : status}
         </span>
-        <button className="save" title="저장 및 백업" onClick={() => open('files')}>
+        <button className="save" aria-label={sync.label || '저장'} title="클라우드 동기화 및 백업" onClick={() => open('files')}>
           <Download />
-          {sync.label || '저장'}
+          {sync.label || '저장 · 로그인'}
         </button>
       </header>
       <div className="stage">
@@ -1612,7 +1619,14 @@ function App({ start, problem }: { start: Project; problem: string }) {
             })()}
             {tool === 'light' && (
               <>
-                {(['light', 'warm', 'sun'] as const).map((key, i) => (
+                <LightingPanel layout={layout} preview={lighting} set={previewLight} full={layouts.length>=50} save={()=>{
+                  if(!lightTrial || !lighting?.lighting || layouts.length>=50)return
+                  const name = times[lighting.lighting.period].name+' · '+(layouts.length+1)
+                  commit({...project,active:layouts.length,layouts:[...layouts,{...lightTrial,id:uid(),name}]})
+                  previewLight(undefined)
+                  toast(name+' 저장 완료 · 원본은 유지했어요.')
+                }}/>
+                {!lighting && !st.lighting && (['light', 'warm', 'sun'] as const).map((key, i) => (
                   <label key={key}>
                     <div className="line">
                       {['밝기', '따뜻함', '빛 방향'][i]}

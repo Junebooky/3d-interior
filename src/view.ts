@@ -1,3 +1,4 @@
+import { lightingProfile } from './lighting.ts'
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import {
@@ -295,6 +296,7 @@ export class View {
       !prev ||
       prev.mode !== mode ||
       prev.house !== h ||
+      !!prev.layout.style.lighting !== !!l.style.lighting ||
       prev.layout.style.wall !== l.style.wall ||
       prev.layout.style.oak !== l.style.oak ||
       prev.layout.style.ceiling !== l.style.ceiling ||
@@ -375,6 +377,13 @@ export class View {
         if (fs) {
           fs.maxRad = maxRad
           applyFridgeDoors(m.group, fs.current, maxRad)
+        }
+      }
+      if (hasLampLight(f.kind) && (prev?.layout.style.lighting !== l.style.lighting || !prev || prev.layout.id !== l.id || !this.fridgeStates.has(f.id))) {
+        const level = (l.style.lighting?.lamp ?? 0)/100
+        if (l.style.lighting || prev?.layout.style.lighting) {
+          this.fridgeStates.set(f.id,{current:level,target:level})
+          applyFridgeDoors(m.group,level)
         }
       }
       m.group.position.set(
@@ -476,6 +485,26 @@ export class View {
     this.sun.position
       .copy(this.sun.target.position)
       .add(new T.Vector3(7 * Math.sin(theta), 14, -7 * Math.cos(theta)))
+    const preset = lightingProfile(st)
+    if(preset && mode!=='2D'){
+      const altitude=rad(preset.elevation)
+      this.sun.position.copy(this.sun.target.position).add(new T.Vector3(
+        Math.sin(theta)*Math.cos(altitude), Math.sin(altitude), -Math.cos(theta)*Math.cos(altitude)
+      ).multiplyScalar(16))
+      this.sun.color.set(preset.tint)
+      this.sun.intensity=1.25*st.light*preset.beam
+      this.hemi.color.set(preset.tint).lerp(new T.Color(preset.bulb),preset.ceiling*0.55)
+      this.hemi.intensity=(mode==='walk'?1.55:1.28)*st.light*(preset.sky+0.32*preset.ceiling)
+      this.scene.environmentIntensity=st.photoreal===false?0:0.18*preset.sky
+      for(const child of this.interiorLightsGroup.children){
+        if(child instanceof T.PointLight){
+          child.color.set(preset.bulb)
+          child.intensity=child.userData.baseIntensity*st.light*preset.ceiling*3
+        }
+      }
+      this.scene.background=new T.Color(preset.outside)
+      return
+    }
     const sunCol = new T.Color(0xffffff).lerp(new T.Color(0xffbe78), st.warm)
     if (lampLevel > 0) sunCol.lerp(new T.Color(0x47546b), lampLevel * 0.78)
     this.sun.color.copy(sunCol)

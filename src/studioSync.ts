@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import { parse, type Project } from './project.ts'
+import { initial, parse, type Project } from './project.ts'
 
 // Publishable browser key only. The authenticated user's RLS policies protect all rows.
 export const cloud = createClient(
@@ -48,4 +48,15 @@ export async function fetchProject(user: string, revision: number, history = fal
     .single()
   if (error) throw error
   return parse(JSON.stringify(data.document))
+}
+
+// Factory layouts receive fresh UUIDs on each device. Ignore only those generated identifiers.
+export function isStarter(p: Project) {
+  function shape(v: Project) {
+    return canonical({
+      ...v,
+      layouts: v.layouts.map((l) => ({ ...l, id: '', items: l.items.map((f) => ({ ...f, id: '' })) })),
+    })
+  }
+  return shape(p) === shape(initial())
 }

@@ -1,3 +1,4 @@
+import { validLighting, type Lighting } from './lighting.ts'
 import {decorCatalog, hanging, isDecor} from './decor.ts'
 import { validFixtures, type Fixtures } from './fixture-options.ts'
 import {validSample,validPhoto,targets,type Sample,type Target} from './samples.ts'
@@ -142,6 +143,7 @@ export const hardwareColors: Record<HardwareFinish, string> = {
   gold: '#c9a66b',
 }
 export type Style = {
+  lighting?: Lighting
   wall: string
   oak: string
   ceiling: string
@@ -384,6 +386,7 @@ export function parse(input: string): Project {
         num(s.warm, 0, 1) &&
         num(s.sun, 0, 360),
     )
+    check(s.lighting === undefined || validLighting(s.lighting))
     check(s.wallFinish === undefined || wpSet.has(s.wallFinish))
     check(s.wallImage === undefined || isImg(s.wallImage))
     check(s.photoreal === undefined || typeof s.photoreal === 'boolean')

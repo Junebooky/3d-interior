@@ -20,6 +20,11 @@ studio = json.loads((out / 'studio.json').read_text()) if studio_dir else None
 load = lambda name: json.loads((out / (name + '.json')).read_text())
 house, shots, items = load('shell'), load('camera')['cameras'], load('furniture')
 style = house['style']
+profile = house.get('lightingProfile')
+def linear_rgb(value):
+    return tuple((int(value[i:i+2], 16) / 255.0) ** 2.2 for i in (1, 3, 5))
+daylight = profile['sky'] if profile else 1.0
+ceiling_level = profile['ceiling'] if profile else 1.0
 
 # Reusable procedural PBR + normal maps (local to ignored artifacts; reviewed model/assets/materials take precedence).
 sys.path.insert(0, str(root))
@@ -97,7 +102,7 @@ bg = wn['Background']
 sky = wn.new('ShaderNodeTexSky')
 sky.sky_type = 'NISHITA'
 sky.sun_disc = False  # Direct crisp sunbeam handled by calibrated SUN light for exact architectural control
-sky.sun_elevation = math.radians(34.0)
+sky.sun_elevation = math.radians(profile['elevation'] if profile else 34.0)
 sky.sun_rotation = math.radians(style['sun'] - 180.0)
 sky.air_density = 1.15
 sky.dust_density = 1.10
@@ -129,7 +134,7 @@ sky_mix.inputs['B'].default_value = (0.96, 0.97, 0.99, 1.0)
 wl(cloud_ramp.outputs['Color'], sky_mix.inputs['Factor'])
 wl(sky.outputs['Color'], sky_mix.inputs['A'])
 wl(sky_mix.outputs['Result'], bg.inputs['Color'])
-bg.inputs['Strength'].default_value = float(os.getenv('SKY_STRENGTH', '1.45'))
+bg.inputs['Strength'].default_value = float(os.getenv('SKY_STRENGTH', '1.45')) * daylight
 
 # Subtle real-camera lens bloom around bright daylight windows (disabled during multilayer EXR pass export)
 if not studio and os.getenv('PASSES') != '1' and os.getenv('NO_BLOOM') != '1':
@@ -1363,10 +1368,11 @@ angle = math.radians(style['sun'] - 315.0)
 light(
     'SUN',
     (0, 0, 14),
+    (-math.sin(math.radians(style['sun'])), -math.cos(math.radians(style['sun'])), -math.tan(math.radians(profile['elevation']))) if profile else
     (0.28 * math.cos(angle) - math.sin(angle), math.cos(angle) + 0.28 * math.sin(angle), -0.48),
-    4.8,
+    4.8 * (profile['beam'] if profile else 1.0),
     0.034,
-    (1.0, 0.95, 0.88),
+    linear_rgb(profile['tint']) if profile else (1.0, 0.95, 0.88),
 )
 
 # Photographic lighting ratio:
@@ -1383,9 +1389,9 @@ for r in house['rooms']:
             'AREA',
             (x, -y, height - 0.065),
             (0, 0, -1),
-            style['light'] * base_pwr,
+            style['light'] * (14.0 * ceiling_level if profile else base_pwr),
             0.95 if is_interior else 1.25,
-            (1.0, 0.97 - temp * 0.16, 0.93 - temp * 0.32),
+            linear_rgb(profile['bulb']) if profile else (1.0, 0.97 - temp * 0.16, 0.93 - temp * 0.32),
         )
         cl_obj.visible_camera = False
         cl_obj.visible_glossy = False
@@ -1393,7 +1399,7 @@ for r in house['rooms']:
         # Flush architectural ceiling fixtures: sleek recessed LED downlight pairs in living room, slim square edge-lit panel elsewhere
         rim_mat = material('#e6e3dc', 'painted', 0.35)
         lens_glow = (3.4 if is_interior else 0.55) * style['light']
-        lens_mat = material('#fff7ec', glow=lens_glow)
+        lens_mat = material(profile['bulb'] if profile else '#fff7ec', glow=lens_glow * ceiling_level)
         if rid == 'living':
             for dx in (-0.95, 0.95):
                 for dy in (-1.25, 1.25):
@@ -1428,7 +1434,7 @@ def add_window_portal(prefix, aim, out_offset, power, sky_col=(0.89, 0.94, 1.0))
     cx = sum(xs) / len(xs) + out_offset[0]
     cy = sum(ys) / len(ys) + out_offset[1]
     cz = sum(zs) / len(zs)
-    w, lamp_obj = light('AREA', (cx, cy, cz), aim, power, sx, sky_col)
+    w, lamp_obj = light('AREA', (cx, cy, cz), aim, power * daylight, sx, sky_col)
     w.shape = 'RECTANGLE'
     w.size = sx * 0.96
     w.size_y = sz * 0.94
@@ -1448,12 +1454,12 @@ add_window_portal('east.1760', (-east_dir, 0, -0.22), (east_dir * 0.32, 0, 0), 1
 
 # Subtle warm indirect accent from floor lamp when present
 for f in items:
-    if f['kind'] == 'homeFloorLamp':
+    if f['kind'] == 'homeFloorLamp' or (profile and f['kind'] == 'lamp'):
         _, pl_obj = light(
             'POINT',
             (f['x'] / 1000.0, -f['y'] / 1000.0, (f.get('z', 0) + f['h'] * 0.84) / 1000.0),
             (0, 0, -1),
-            8.0 * style['light'],
+            8.0 * style['light'] * (profile['lamp'] if profile else 1.0),
             0.18,
             (1.0, 0.82, 0.58),
         )

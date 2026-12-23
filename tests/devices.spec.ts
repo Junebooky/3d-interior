@@ -67,11 +67,14 @@ test('two isolated browser profiles exchange a design and preserve divergent edi
     await p.locator('.catalog button').first().click()
   }
   await connect(a)
+  await edit(a)
+  await a.locator('button.save').click()
   await button(a, '현재 시안으로 동기화 시작').click()
   await expect(a.locator('button.save')).toContainText('v1')
   await connect(b)
-  await button(b, '클라우드 v1 불러오기').click()
+  // A factory project pulls automatically without prompting or uploading.
   await expect(b.locator('button.save')).toContainText('v1')
+  await expect(b.locator('.studioCloud')).toContainText('가구 6개')
   await edit(a)
   await expect(a.locator('button.save')).toContainText('v2', { timeout: 18000 })
   await button(b, '지금 확인').click()

@@ -1076,3 +1076,10 @@ button.primary {
 .productLibrary i {display:block;width:32px;height:34px;border-radius:7px;box-shadow:inset 0 0 0 1px #0001}
 .productLibrary small {display:block;color:#52627b;font-size:11px;margin-top:3px}
 .productLibrary a {font-size:12px;color:#365681}
+.status::before {content:'기기';order:-1}
+.daylight{display:grid;gap:12px}
+.timeOptions{display:flex;gap:6px}
+.timeOptions button{display:grid;flex:1;gap:5px;padding:10px 3px;background:#f3f5f8;border-radius:11px;font-size:13px}
+.timeOptions i{display:block;height:26px;width:100%;border-radius:8px}
+.timeOptions button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue);color:var(--blue)}
+.timeOptions small{font-size:11px}

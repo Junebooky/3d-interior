@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { cloud, decide, fingerprint, push, fetchProject, type Base } from './studioSync.ts'
+import { cloud, isStarter, decide, fingerprint, push, fetchProject, type Base } from './studioSync.ts'
 import type { Project } from './project.ts'
 
 type Phase = 'off' | 'choose' | 'sync' | 'ready' | 'error'
@@ -16,6 +16,7 @@ export function useStudioCloud({
   visible: boolean
 }) {
   const [user, setUser] = useState<User | null>(null)
+  const [code, setCode] = useState('')
   const [message, info] = useState('')
   const [phase, setPhase] = useState<Phase>('off')
   const [remote, setRemote] = useState(0)
@@ -64,7 +65,14 @@ export function useStudioCloud({
         )
       }
       if (action !== 'check' && remote !== rev) return choose()
-      const flow = action === 'check' ? decide(base, hash, rev) : action === 'upload' ? 'push' : 'pull'
+      const fresh = !base && rev > 0 && action === 'check' && isStarter(local)
+      const flow = fresh
+        ? 'pull'
+        : action === 'check'
+          ? decide(base, hash, rev)
+          : action === 'upload'
+            ? 'push'
+            : 'pull'
       if (flow === 'choose') return choose()
       let savedHash = hash
       if (flow === 'push') {
@@ -98,7 +106,9 @@ export function useStudioCloud({
       info(
         (e as { code?: string })?.code === '23514'
           ? '시안 용량 또는 형식을 확인하세요. 시안당 최대 5 MB예요.'
-          : '동기화하지 못했어요. 연결과 로그인 상태를 확인하세요.',
+          : (e as { code?: string })?.code === 'PGRST106'
+            ? '서버에서 Home Studio 스키마를 열 수 없어요.'
+            : '동기화하지 못했어요. 로컬 시안을 유지했어요. 연결을 확인한 뒤 지금 확인을 누르세요.',
       )
     } finally {
       if (live()) {
@@ -108,6 +118,7 @@ export function useStudioCloud({
     }
   }
   useEffect(() => {
+    setCode('')
     baseline.current = undefined
     try {
       if (owner && localStorage.getItem('studio-sync-owner') === owner) {
@@ -160,6 +171,12 @@ export function useStudioCloud({
       alive = false
     }
   }, [owner, remote, visible])
+  useEffect(() => {
+    if (!owner || phase !== 'error') return
+    const retry = () => void sync()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [owner, phase])
   const label = owner
     ? phase === 'choose'
       ? '동기화 확인 필요'
@@ -174,6 +191,14 @@ export function useStudioCloud({
   const panel = (
     <section className="studioCloud">
       <h3>기기 간 동기화</h3>
+      <p>
+        이 기기 · {project.layouts[project.active].name} · 가구{' '}
+        {project.layouts[project.active].items.length}개
+      </p>
+      {!user && <strong>현재 이 브라우저에만 저장돼요.</strong>}
+      {phase === 'choose' && !remote && (
+        <p>이 계정에 저장된 시안이 없어요. 기존 가구가 보이는 기기에서 먼저 동기화를 시작하세요.</p>
+      )}
       {!user ? (
         <form
           onSubmit={async (e) => {
@@ -237,12 +262,72 @@ export function useStudioCloud({
           <small>{user.email}</small>
           {phase === 'choose' && (
             <>
+              {!remote && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (running.current || !owner || remote || !/^[a-f0-9]{32}$/.test(code)) return
+                    const ticket = epoch.current
+                    busy(true)
+                    running.current = true
+                    try {
+                      const { data, error } = await cloud.rpc('claim_backup', { code })
+                      if (ticket !== epoch.current) return
+                      if (error || !data) {
+                        info(
+                          error?.code === '23505'
+                            ? '이미 클라우드 시안이 있어요. 지금 확인을 누르세요.'
+                            : error
+                              ? '복구 연결을 확인하세요. 지금 확인 후 다시 시도하세요.'
+                              : '코드가 만료됐거나 이미 사용됐어요. 입력을 확인하세요.',
+                        )
+                        return
+                      }
+                      setCode('')
+                      running.current = false
+                      await sync()
+                    } catch {
+                      if (ticket === epoch.current) info('연결을 확인하고 지금 확인을 눌러주세요.')
+                    } finally {
+                      if (ticket === epoch.current) {
+                        running.current = false
+                        busy(false)
+                      }
+                    }
+                  }}
+                >
+                  <label>
+                    일회용 복구 코드
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      placeholder="발급받은 코드 붙여넣기"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.toLowerCase().replace(/[\s-]/g, ''))}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="wide primary"
+                    disabled={working || !/^[a-f0-9]{32}$/.test(code)}
+                  >
+                    백업을 이 계정에 연결
+                  </button>
+                </form>
+              )}
               {remote > 0 && (
                 <button disabled={working} className="wide" onClick={() => void sync('download')}>
                   클라우드 v{remote} 불러오기
                 </button>
               )}
-              <button disabled={working} className="wide primary" onClick={() => void sync('upload')}>
+              <button
+                disabled={working}
+                className="wide primary"
+                onClick={() => {
+                  if (!remote || window.confirm('클라우드의 모든 시안을 이 기기의 시안으로 교체할까요?'))
+                    void sync('upload')
+                }}
+              >
                 {remote ? '현재 시안으로 클라우드 갱신' : '현재 시안으로 동기화 시작'}
               </button>
             </>

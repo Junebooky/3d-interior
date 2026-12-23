@@ -543,11 +543,11 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
 }
 export function createInteriorLights(h: House, s: Style, mode: Mode) {
   const group = new T.Group()
-  if (mode !== 'walk' || s.photoreal === false) return group
+  if (s.lighting ? mode === '2D' : mode !== 'walk' || s.photoreal === false) return group
   const warmCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), s.warm)
   const ceilY = Math.max(1.8, (h.config.height - 90) / 1000)
   for (const r of h.rooms) {
-    if (!['living', 'master', 'bath'].includes(r.id)) continue
+    if (!(s.lighting ? ['living','master','bath','ensuite','west','east','kitchen','hall','entry'] : ['living','master','bath']).includes(r.id)) continue
     const isBath = r.id === 'bath'
     const base = isBath ? 0.75 : r.id === 'living' ? 0.65 : 0.55
     const light = new T.PointLight(warmCol, base, isBath ? 4.8 : 7.5, 1.5)
