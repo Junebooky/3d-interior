@@ -278,6 +278,69 @@ button.on,
   font-size: 12px;
   border-radius: 10px;
 }
+.renderProgress {
+  top: 124px;
+  right: 24px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  padding: 9px 12px;
+  min-width: 240px;
+  max-width: min(380px, calc(100vw - 48px));
+  border-radius: 14px;
+  z-index: 6;
+}
+.renderProgress.fail {
+  border-color: #e4787866;
+}
+.renderProgressTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.renderProgressLabel {
+  flex: 1;
+  color: #253143;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.renderProgressPct {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #205ce4;
+  flex-shrink: 0;
+}
+.renderProgressActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.renderProgressActions button {
+  padding: 4px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.renderProgressActions svg {
+  width: 14px;
+  height: 14px;
+}
+.renderProgressTrack {
+  height: 4px;
+  border-radius: 99px;
+  background: #dce3ef;
+  overflow: hidden;
+}
+.renderProgressFill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #3268eb, #58a6ff);
+  transition: width 0.35s ease;
+}
 .variants i,
 .snap i,
 .zooms i {
@@ -1083,3 +1146,19 @@ button.primary {
 .timeOptions i{display:block;height:26px;width:100%;border-radius:8px}
 .timeOptions button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--blue);color:var(--blue)}
 .timeOptions small{font-size:11px}
+.studioShowcaseBox {
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #d9e4f5;
+  border-radius: 12px;
+}
+.studioShowcaseBox small {
+  margin: 0 0 6px;
+  color: #36475e;
+  line-height: 1.45;
+}
+.studioShowcaseMsg {
+  color: #205ce4 !important;
+  font-weight: 500;
+}

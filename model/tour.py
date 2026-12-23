@@ -1173,11 +1173,27 @@ def enhance_glb_materials(nodes, f):
                     tint_hex = scale_hex(base_hex, 0.87)
             elif mname.startswith('tint_painted'):
                 tint_kind = 'painted'
+            elif mname.startswith('tint_china'):
+                tint_kind = 'china'
+            elif mname.startswith('tint_foliage'):
+                tint_kind = 'foliage'
 
             if tint_kind:
                 lin = linear(tint_hex)
                 bsdf.inputs['Base Color'].default_value = (*lin, 1.0)
                 rough = float(bsdf.inputs['Roughness'].default_value)
+                if tint_kind == 'china':
+                    if 'Coat Weight' in bsdf.inputs:
+                        bsdf.inputs['Coat Weight'].default_value = 0.82
+                    if 'Coat Roughness' in bsdf.inputs:
+                        bsdf.inputs['Coat Roughness'].default_value = 0.05
+                elif tint_kind == 'foliage':
+                    if 'Subsurface Weight' in bsdf.inputs:
+                        bsdf.inputs['Subsurface Weight'].default_value = 0.14
+                    if 'Subsurface Scale' in bsdf.inputs:
+                        bsdf.inputs['Subsurface Scale'].default_value = 0.002
+                    if 'Coat Weight' in bsdf.inputs:
+                        bsdf.inputs['Coat Weight'].default_value = 0.12
                 if tint_kind in ('leather', 'oak', 'walnut', 'cloth', 'rug'):
                     attach_pbr_maps(
                         m,
@@ -1188,6 +1204,13 @@ def enhance_glb_materials(nodes, f):
                         has_uv=bool(o.data.uv_layers),
                         uv_pre_scaled=uv_pre_scaled,
                     )
+            elif 'foliage' in mname or 'leaf' in mname:
+                if 'Subsurface Weight' in bsdf.inputs:
+                    bsdf.inputs['Subsurface Weight'].default_value = 0.14
+                if 'Subsurface Scale' in bsdf.inputs:
+                    bsdf.inputs['Subsurface Scale'].default_value = 0.002
+                if 'Coat Weight' in bsdf.inputs:
+                    bsdf.inputs['Coat Weight'].default_value = 0.12
             trans = bsdf.inputs.get('Transmission Weight')
             if trans and trans.default_value > 0.25:
                 o.visible_shadow = False
@@ -1664,6 +1687,7 @@ for shot in [] if os.getenv('SCENE_ONLY') == '1' else shots:
 
         exterior(s, out, shot)
         s.render.filepath = str(out / (name + '-window.png'))
+    print(f'STUDIO_STATION {name}', flush=True)
     bpy.ops.render.render(write_still=True)
     # Keep a per-image snapshot: camera.json may be replaced by a later room render.
     if os.getenv('PASSES') != '1':

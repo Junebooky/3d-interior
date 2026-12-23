@@ -2,6 +2,13 @@ import { get, set, type UseStore } from 'idb-keyval'
 import { build } from './architecture.ts'
 import { inspect } from './checks.ts'
 import { create, hasLampLight, initial, isFridge, parse, reflectItem, type Kind, type Project } from './project.ts'
+import {
+  SHOWCASE_HASH_KEY,
+  fetchPublicShowcase,
+  fingerprint,
+  isUntouchedInitial,
+  shouldUsePublicShowcase,
+} from './studioSync.ts'
 
 const key = 'home-studio:1'
 let connection: Promise<IDBDatabase> | undefined
@@ -74,7 +81,31 @@ function upgradeHome(p: Project): Project {
 export async function load() {
   try {
     const data = await get<string>(key, database)
-    return data ? upgradeHome(parse(data)) : initial()
+    const localProject = data ? upgradeHome(parse(data)) : undefined
+    const hasAccount = typeof localStorage !== 'undefined' && !!localStorage.getItem('studio-sync-owner')
+    if (shouldUsePublicShowcase() && !hasAccount) {
+      let followShowcase = !localProject
+      if (localProject) {
+        if (isUntouchedInitial(localProject)) {
+          followShowcase = true
+        } else {
+          const lastShowcaseHash = localStorage.getItem(SHOWCASE_HASH_KEY)
+          if (lastShowcaseHash && (await fingerprint(localProject)) === lastShowcaseHash) {
+            followShowcase = true
+          }
+        }
+      }
+      if (followShowcase) {
+        const showcase = await fetchPublicShowcase()
+        if (showcase) {
+          try {
+            localStorage.setItem(SHOWCASE_HASH_KEY, showcase.hash)
+          } catch {}
+          return showcase.project
+        }
+      }
+    }
+    return localProject ?? initial()
   } catch {
     throw Error('이 브라우저에서 기존 저장본을 열 수 없어요. JSON 백업을 사용해 주세요.')
   }

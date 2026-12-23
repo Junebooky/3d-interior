@@ -18,11 +18,33 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   await button('실사 VR').click()
   await ready()
   await expect(dialog.locator('.tourHeading')).toContainText('Blender')
-  await expect(dialog.locator('.photo-navigation-map')).toBeVisible()
-  await button('주방').click()
+  const map = dialog.locator('.photo-navigation-map')
+  await expect(map).toBeVisible()
+  await expect(map).toHaveClass(/dark/)
+  await expect(dialog.locator('.tourStations')).toHaveCount(0)
+  await expect(dialog.locator('.tourNav')).toHaveCount(0)
+  // Minimap sits at the bottom by default and can be repositioned by dragging.
+  const startBox = (await map.boundingBox())!
+  const vp = page.viewportSize()!
+  expect(startBox.y + startBox.height).toBeGreaterThan(vp.height * 0.5)
+  const dragHandle = map.getByRole('button', { name: /미니맵 위치 이동/ })
+  const handleBox = (await dragHandle.boundingBox())!
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handleBox.x - 140, handleBox.y - 120, { steps: 6 })
+  await page.mouse.up()
+  const movedBox = (await map.boundingBox())!
+  expect(movedBox.x).toBeLessThan(startBox.x - 80)
+  expect(movedBox.y).toBeLessThan(startBox.y - 60)
+  // Hovering mode icons reveals clear explanatory tooltips.
+  await button('실시간 3D').hover()
+  await expect(dialog.getByRole('tooltip').filter({ hasText: '실시간 3D 1인칭 걷기' })).toBeVisible()
+  await button('WebXR 헤드셋').hover()
+  await expect(dialog.getByRole('tooltip').filter({ hasText: 'VR 헤드셋 모드 (WebXR)' })).toBeVisible()
+  await map.getByRole('button', { name: '미니맵에서 주방 · 식당 이동', exact: true }).click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('주방')
   // A second request while the first panorama is still transitioning must not be dropped.
-  await button('거실').click()
+  await map.getByRole('button', { name: '미니맵에서 거실 이동', exact: true }).click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('거실', { timeout: 15000 })
   await ready()
   await page.mouse.move(612, 436)
@@ -49,14 +71,14 @@ test('photo mode isolates the editor and supports review, replace, restore and a
   await expect(dialog.locator('.tourHeading')).toContainText('Blender')
   await ready()
   // Visit newly expanded rooms via instant 360° fallback capture
-  await dialog.getByRole('button', { name: '안방', exact: true }).click()
+  await map.getByRole('button', { name: '촬영 지점 안방', exact: true }).click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('안방', { timeout: 15000 })
   await ready()
   await expect(dialog.locator('.tourHeading')).toContainText('실시간 360°')
-  await dialog.getByRole('button', { name: '공용 욕실', exact: true }).click()
+  await map.getByRole('button', { name: '촬영 지점 공용 욕실', exact: true }).click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('공용 욕실', { timeout: 15000 })
   await ready()
-  await dialog.getByRole('button', { name: '거실', exact: true }).click()
+  await map.getByRole('button', { name: '촬영 지점 거실', exact: true }).click()
   await expect(dialog.locator('.tourHeading strong')).toHaveText('거실', { timeout: 15000 })
   await ready()
   await button('실시간 3D').click()
@@ -230,7 +252,7 @@ test('custom layout loads pre-rendered Blender Cycles artifacts across rooms whi
   await ready()
   await expect(heading).toContainText('Blender Cycles ·')
   // Navigating to master bedroom uses the pre-rendered Blender Cycles artifact rather than temporary live 3D
-  await dialog.getByRole('button', { name: '안방', exact: true }).click()
+  await dialog.locator('.photo-navigation-map').getByRole('button', { name: '촬영 지점 안방', exact: true }).click()
   await expect(heading.locator('strong')).toHaveText('안방', { timeout: 15000 })
   await ready()
   await expect(heading).toContainText('Blender Cycles ·')

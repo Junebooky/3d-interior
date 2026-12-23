@@ -1,6 +1,7 @@
 import { lightingProfile } from '../src/lighting.ts'
 import { fixtureParts } from '../src/fixtures.ts'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as T from 'three'
 import { build } from '../src/architecture.ts'
 import { initial, parse, itemZ, defaultBath } from '../src/project.ts'
@@ -41,6 +42,13 @@ save(
     if (model) {
       writeFileSync(target + '/custom-' + i + '.glb', Buffer.from(model.split(',')[1], 'base64'))
       return { ...f, custom: 'custom-' + i + '.glb' }
+    }
+    if (
+      process.env.FORCE_MESHES !== '1' &&
+      /^[a-zA-Z0-9]+$/.test(f.kind) &&
+      existsSync(resolve('model/assets/furniture', f.kind + '.glb'))
+    ) {
+      return f
     }
     const root = furniture(f, { renderDetail: true })
     root.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)

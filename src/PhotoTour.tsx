@@ -1,12 +1,18 @@
 import {PanoramaSplit} from './PanoramaSplit.tsx'
 import {useTourCloud} from './useTourCloud.tsx'
 import { isDecor } from './decor.ts'
+import { formatRemaining, type DecorProgress, type ServerRenderStatus } from './useDecorRender.ts'
 import { TourPosition } from './TourPosition.tsx'
 import { capture360, reference } from './tour-reference.ts'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Viewer, EquirectangularAdapter } from '@photo-sphere-viewer/core'
 import '@photo-sphere-viewer/core/index.css'
 import { decorKey, readTour, saveTour } from './store.ts'
+import {
+  fetchPublicPanoramas,
+  shouldUsePublicShowcase,
+  type PublicPanoramaEntry,
+} from './studioSync.ts'
 import {
   ArrowLeft,
   ArrowUp,
@@ -25,10 +31,12 @@ import {
   Shrink,
   Sparkles,
   Columns2,
+  MapPin,
+  Plus,
 } from 'lucide-react'
 import { build, type House } from './architecture.ts'
 import { initial, type Project } from './project.ts'
-import { tourShot, tourStations, stationIdsFor, sideStations, stationRoom, stationName, stationLabel, isStation, comparableViews, revision, zones, zoneNames, type Zone, type StationId, type TourCamera } from './tour-data.ts'
+import { tourShot, tourStations, stationIdsFor, sideStations, stationRoom, stationName, isStation, comparableViews, revision, zones, type Zone, type StationId, type TourCamera } from './tour-data.ts'
 import living from './panoramas/living.jpg?inline'
 import kitchen from './panoramas/kitchen.jpg?inline'
 import base from './panoramas/base.json'
@@ -182,7 +190,70 @@ function useImage(url?: string, photo?: Capture) {
   )
   return src
 }
-function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:{viewer:RefObject<Viewer|null>;point:Camera;plan:ReturnType<typeof floorPlan>;cameras:Camera[];onSelect:(id:StationId)=>void;disabled:boolean;stale:boolean}) {
+function TourTipButton({
+  label,
+  tipTitle,
+  tipDesc,
+  placement = 'bottom',
+  align = 'right',
+  className,
+  disabled,
+  pressed,
+  onClick,
+  children,
+}: {
+  label: string
+  tipTitle: string
+  tipDesc?: string
+  placement?: 'top' | 'bottom'
+  align?: 'left' | 'right' | 'center'
+  className?: string
+  disabled?: boolean
+  pressed?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  const tipId = useId()
+  const [dismissed, setDismissed] = useState(false)
+  const wrapClass = [
+    'tourTipWrap',
+    placement === 'top' ? 'tourTipTop' : 'tourTipBottom',
+    align === 'left' ? 'tourTipAlignLeft' : align === 'center' ? 'tourTipAlignCenter' : 'tourTipAlignRight',
+    dismissed ? 'tourTipDismissed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <span
+      className={wrapClass}
+      onPointerLeave={() => setDismissed(false)}
+      onBlur={() => setDismissed(false)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !dismissed) {
+          e.stopPropagation()
+          setDismissed(true)
+        }
+      }}
+    >
+      <button
+        type="button"
+        className={className}
+        aria-label={label}
+        aria-pressed={pressed}
+        aria-describedby={tipId}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {children}
+      </button>
+      <span id={tipId} role="tooltip" className="tourTip">
+        <strong>{tipTitle}</strong>
+        {tipDesc && <small>{tipDesc}</small>}
+      </span>
+    </span>
+  )
+}
+function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,onAddPin,canAddPin,disabled,stale}:{viewer:RefObject<Viewer|null>;point:Camera;plan:ReturnType<typeof floorPlan>;cameras:Camera[];onSelect:(id:StationId)=>void;onAddPin?:()=>void;canAddPin?:boolean;disabled:boolean;stale:boolean}) {
   const [yaw,setYaw]=useState(point.yaw*rad)
   useEffect(()=>{
     const v=viewer.current
@@ -200,22 +271,30 @@ function PhotoNavigationMap({viewer,point,plan,cameras,onSelect,disabled,stale}:
     v.addEventListener('render',draw)
     return ()=>v.removeEventListener('render',draw)
   },[viewer,point,disabled])
-  return <NavigationMap className="photo-navigation-map" house={plan} selected={stationRoom(point.id)} activeStation={point.id}
+  return <NavigationMap className="photo-navigation-map" dark draggable house={plan} selected={stationRoom(point.id)} activeStation={point.id}
     pose={{x:point.x,y:point.y,yaw,walk:true,fov:point.fov}} stations={cameras.map(c=>({...c,label:stationName(c.id)}))}
     allowed={zones} disabled={disabled} onSelect={id=>{if(isStation(id))onSelect(id)}}
+    extraFooter={onAddPin?<button type="button" disabled={disabled||!canAddPin} title="새 촬영 시점 추가 (5 cm 단위)" aria-label="시점 추가" onClick={onAddPin}><MapPin/></button>:undefined}
     label={stationName(point.id)} note={stale?'촬영 당시 도면':'촬영 지점 이동'} />
 }
 export function PhotoTour({
   cloudOwner,
   decorJob,
+  initialStation,
   project,
   pin,
   close,
   live,
 }: {
   project: Project
-  cloudOwner?:string
-  decorJob:{generation:number;status:string}
+  cloudOwner?: string
+  initialStation?: StationId
+  decorJob: {
+    generation: number
+    status: string
+    progress?: DecorProgress
+    cancel?: () => void | Promise<void>
+  }
   pin:(point:{room:string;x:number;y:number})=>void
   close: () => void
   live: (id: Zone, headset: boolean, station?: {x:number;y:number;yaw:number}) => void
@@ -224,7 +303,7 @@ export function PhotoTour({
     host = useRef<HTMLDivElement>(null),
     viewer = useRef<Viewer | null>(null)
   const markers = useRef<Partial<Record<StationId, HTMLButtonElement | null>>>({})
-  const [id, room] = useState<StationId>('living'),
+  const [id, room] = useState<StationId>(initialStation ?? 'living'),
     [settings, edit] = useState(false),
     [map, showMap] = useState(true)
   const [positioning,position]=useState(false)
@@ -237,9 +316,13 @@ export function PhotoTour({
   const preserveView=useRef<{yaw:number;pitch:number;zoom:number}|null>(null)
   const [entries, update] = useState<Partial<Record<StationId, Entry>>>({}),
     [artifactShots, setArtifactShots] = useState<Partial<Record<StationId, Capture>>>({}),
+    [remotePanos, setRemotePanos] = useState<Partial<Record<StationId, PublicPanoramaEntry>>>({}),
+    [remotePending, setRemotePending] = useState<StationId | null>(null),
     [artifactsChecked, setArtifactsChecked] = useState(false),
     [liveShots, setLiveShots] = useState<Record<string, Capture>>({}),
     [draft, preview] = useState<Capture>()
+  const remoteLoading = useRef<Set<StationId>>(new Set())
+  const remoteFailed = useRef<Set<StationId>>(new Set())
   const [broken, fail] = useState(false),
     [notice, warn] = useState(''),
     [height, eye] = useState(1600),
@@ -249,7 +332,8 @@ export function PhotoTour({
     [saving, busy] = useState(false)
   const [blenderOk, setBlenderOk] = useState(false),
     [blenderBusy, setBlenderBusy] = useState(false),
-    [renderMsg, setRenderMsg] = useState('')
+    [renderMsg, setRenderMsg] = useState(''),
+    [renderPercent, setRenderPercent] = useState(0)
   const layout = project.layouts[project.active],
     key = (z: StationId) => {
       const pin=z.includes('-pin-')?layout.vrPins?.[Number(z.split('-')[2])-1]:undefined
@@ -271,11 +355,11 @@ export function PhotoTour({
   useEffect(()=>{
     if(!layout.items.some(f=>isDecor(f.kind)))return
     let active=true
-    Promise.all(zones.map(async z=>[z,await readTour<Capture>(decorKey(layout.id ?? String(project.active),z))] as const))
+    Promise.all(stationIds.map(async z=>[z,await readTour<Capture>(decorKey(layout.id ?? String(project.active),z))] as const))
       .then(rows=>{if(active)setDecorShots(Object.fromEntries(rows.filter(([,c])=>c?.rev===rev)))})
       .catch(()=>{})
     return ()=>{active=false}
-  },[layout,rev,decorJob.generation])
+  },[layout,rev,decorJob.generation,stationIds])
   const artifactFor = (z:StationId) => candidateFor(z)
     ?? (artifactShots[z]?.rev===rev && (rev!==base.revision||!original[z]) ? artifactShots[z] : undefined)
     ?? (decorShots[z]?.rev===rev ? decorShots[z] : undefined)
@@ -303,9 +387,9 @@ export function PhotoTour({
   const allCameras=useMemo(()=>destinations.filter(v=>sameMapGeometry(v.plan,plan)).map(v=>v.camera),[destinations,plan])
   const roomId=stationRoom(id)
   const matches=(c:Camera)=>planned.some(v=>v.id===c.id&&v.x===c.x&&v.y===c.y&&v.height===c.height)
-  const missing=planned.filter(c=>stationRoom(c.id)===roomId&&detail(c.id)&&!approvedCapture(entries[c.id],c.id)&&!candidateFor(c.id)&&!artifactShots[c.id]&&!remote.available(c.id)).map(c=>c.id)
-  const roomStations=destinations.filter(v=>stationRoom(v.camera.id)===roomId)
-  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link)&&(!detail(link)||!!approvedCapture(entries[link],link)||!!artifactShots[link]||!!candidateFor(link)||remote.available(link)))
+  const hasRemote=(z:StationId)=>!!remotePanos[z]&&!remoteFailed.current.has(z)
+  const missing=planned.filter(c=>stationRoom(c.id)===roomId&&detail(c.id)&&!approvedCapture(entries[c.id],c.id)&&!candidateFor(c.id)&&!artifactShots[c.id]&&!hasRemote(c.id)&&!remote.available(c.id)&&!(decorShots[c.id]?.rev===rev)).map(c=>c.id)
+  const hotspotIds=[...new Set([...point.links,...allCameras.filter(c=>c.id!==id&&stationRoom(c.id)===roomId).map(c=>c.id)])].filter(link=>link!==id&&allCameras.some(c=>c.id===link)&&(!detail(link)||!!approvedCapture(entries[link],link)||!!artifactShots[link]||hasRemote(link)||remote.available(link)||!!candidateFor(link)||decorShots[link]?.rev===rev))
   const alternative=compareMode==='layout'?otherLayout?.cap:compareMode==='candidate'?entry?.candidate:compareMode==='previous'?entry?.previous:undefined
   const canCompare=(c?:Capture)=>!!c&&c.image!==activeCapture?.image&&!!(activeCapture||original[id])&&comparableViews(point,c.camera)&&sameMapGeometry(plan,c.plan)
   const compared=canCompare(alternative)?alternative:undefined
@@ -318,9 +402,11 @@ export function PhotoTour({
     artifactFor(primaryLink) ??
     (original[primaryLink] ? undefined : liveShots[adjKey])
   const adjacent = useImage(original[primaryLink], adjCap)
+  const waitingRemote = remotePending === id || (hasRemote(id) && !artifactShots[id])
   const needAutoLive =
     loaded &&
     artifactsChecked &&
+    !waitingRemote &&
     !draft &&
     !approved &&
     !localArtifact &&
@@ -336,7 +422,7 @@ export function PhotoTour({
       queued.current = next
       return
     }
-    if (next!==id && detail(next) && !previewOnly && !approvedCapture(entries[next],next) && !candidateFor(next) && !artifactShots[next] && !remote.available(next)){
+    if (next!==id && detail(next) && !previewOnly && !approvedCapture(entries[next],next) && !candidateFor(next) && !artifactShots[next] && !hasRemote(next) && !remote.available(next) && decorShots[next]?.rev!==rev){
       warn('')
       ask(next)
       return
@@ -391,6 +477,20 @@ export function PhotoTour({
   useEffect(() => {
     let active = true
     setArtifactsChecked(false)
+    setRemotePanos({})
+    remoteLoading.current.clear()
+    remoteFailed.current.clear()
+    const loadRemoteSingle = async (item: PublicPanoramaEntry): Promise<Capture | null> => {
+      try {
+        const res = await fetch(item.url)
+        if (!res.ok) return null
+        const blob = await res.blob()
+        const cap = await blobToCapture(blob, item.width, project, item.capture.camera, item.capture)
+        return { ...cap, source: 'blender' }
+      } catch {
+        return null
+      }
+    }
     fetch('/api/render-tour/artifacts')
       .then((r) => (r.ok ? r.json() : null))
       .then(
@@ -401,28 +501,56 @@ export function PhotoTour({
             results?: RenderResult[]
           } | null,
         ) => {
-          if (!active || !data?.ok || !data.results?.length) return
-          const ordered = [...data.results].sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0))
-          const loadedCaps: Partial<Record<StationId, Capture>> = {}
-          let released = false
-          for (const item of ordered) {
-            try {
-              if(!isStation(item.id)||!item.capture?.camera)continue
-              if(detail(item.id)&&(!matches(item.capture.camera)||!sameMapGeometry(item.capture.plan,currentPlan)))continue
-              const blob = dataUrlToBlob(item.dataUrl)
-              if(!item.capture||item.capture.camera.id!==item.id)continue
-              const cap = await blobToCapture(blob, item.width, project, item.capture.camera,item.capture)
-              loadedCaps[item.id] = { ...cap, source: 'blender' }
-              if (active && ordered.length > 7 && item.id === id && !released) {
-                released = true
-                setArtifactShots({ ...loadedCaps })
-                setArtifactsChecked(true)
+          if (!active) return
+          if (data?.ok && data.results?.length) {
+            const ordered = [...data.results].sort((a, b) => (a.id === id ? -1 : b.id === id ? 1 : 0))
+            const loadedCaps: Partial<Record<StationId, Capture>> = {}
+            let released = false
+            for (const item of ordered) {
+              try {
+                if(!isStation(item.id)||!item.capture?.camera)continue
+                if(detail(item.id)&&(!matches(item.capture.camera)||!sameMapGeometry(item.capture.plan,currentPlan)))continue
+                const blob = dataUrlToBlob(item.dataUrl)
+                if(!item.capture||item.capture.camera.id!==item.id)continue
+                const cap = await blobToCapture(blob, item.width, project, item.capture.camera,item.capture)
+                loadedCaps[item.id] = { ...cap, source: 'blender' }
+                if (active && ordered.length > 7 && item.id === id && !released) {
+                  released = true
+                  setArtifactShots({ ...loadedCaps })
+                  setArtifactsChecked(true)
+                }
+              } catch {
+                // Skip invalid room artifact while preserving valid rooms.
               }
-            } catch {
-              // Skip invalid room artifact while preserving valid rooms.
+            }
+            if (active) setArtifactShots({ ...loadedCaps })
+            return
+          }
+          // When local Vite artifact bridge is unavailable (e.g., Vercel), load shared 4K VR from Supabase Storage.
+          if (!shouldUsePublicShowcase()) return
+          const remoteList = await fetchPublicPanoramas()
+          if (!active || !remoteList.length) return
+          const remoteMap: Partial<Record<StationId, PublicPanoramaEntry>> = {}
+          for (const item of remoteList) {
+            if (!isStation(item.id) || !item.capture?.camera) continue
+            if (item.capture.camera.id !== item.id) continue
+            if (detail(item.id) && (!matches(item.capture.camera) || !sameMapGeometry(item.capture.plan, currentPlan))) continue
+            remoteMap[item.id] = item
+          }
+          if (!Object.keys(remoteMap).length) return
+          setRemotePanos(remoteMap)
+          const initialItem = remoteMap[id]
+          if (initialItem) {
+            remoteLoading.current.add(id)
+            setRemotePending(id)
+            const cap = await loadRemoteSingle(initialItem)
+            remoteLoading.current.delete(id)
+            if (active) {
+              if (cap) setArtifactShots((prev) => ({ ...prev, [id]: cap }))
+              else remoteFailed.current.add(id)
+              setRemotePending((cur) => (cur === id ? null : cur))
             }
           }
-          if (active) setArtifactShots({ ...loadedCaps })
         },
       )
       .catch(() => {})
@@ -433,6 +561,39 @@ export function PhotoTour({
       active = false
     }
   }, [rev])
+  useEffect(() => {
+    let active = true
+    const fetchOne = async (targetId: StationId, foreground: boolean) => {
+      const item = remotePanos[targetId]
+      if (!item || artifactShots[targetId] || remoteLoading.current.has(targetId) || remoteFailed.current.has(targetId)) {
+        return
+      }
+      remoteLoading.current.add(targetId)
+      if (foreground) setRemotePending(targetId)
+      try {
+        const res = await fetch(item.url)
+        if (!res.ok) throw new Error('fetch failed')
+        const blob = await res.blob()
+        const cap = await blobToCapture(blob, item.width, project, item.capture.camera, item.capture)
+        if (active) {
+          setArtifactShots((prev) => ({ ...prev, [targetId]: { ...cap, source: 'blender' } }))
+        }
+      } catch {
+        remoteFailed.current.add(targetId)
+      } finally {
+        remoteLoading.current.delete(targetId)
+        if (active && foreground) setRemotePending((cur) => (cur === targetId ? null : cur))
+      }
+    }
+    if (remotePanos[id] && !artifactShots[id]) {
+      void fetchOne(id, true)
+    } else if (remotePanos[primaryLink] && !artifactShots[primaryLink]) {
+      void fetchOne(primaryLink, false)
+    }
+    return () => {
+      active = false
+    }
+  }, [id, primaryLink, remotePanos, artifactShots])
   useEffect(() => {
     const root = host.current!
     const v = (viewer.current = new Viewer({
@@ -563,21 +724,34 @@ export function PhotoTour({
       busy(false)
     }
   }
+  async function cancelRender() {
+    try {
+      await fetch('/api/render-tour/cancel', { method: 'POST' })
+    } catch {}
+    if (decorJob.progress?.busy) await decorJob.cancel?.()
+  }
   async function runBlenderRender(targetZones: StationId[], quality: '2k' | '4k' | '8k') {
     if (!targetZones.length || !loaded || !blenderOk || blenderBusy || saving || draft || compareMode) return
     setBlenderBusy(true)
+    setRenderPercent(4)
     warn('')
     setRenderMsg(`Blender Cycles 준비 중 (${targetZones.length}개 공간)...`)
     const poll = window.setInterval(async () => {
       try {
-        const st = (await fetch('/api/render-tour/status').then((r) => r.json())) as {
-          done?: number
-          total?: number
-          currentZone?: StationId
-        }
+        const st = (await fetch('/api/render-tour/status').then((r) => r.json())) as ServerRenderStatus
         if (st.total) {
           const zLabel = st.currentZone&&isStation(st.currentZone) ? stationName(st.currentZone) : ''
-          setRenderMsg(`Blender 참고 렌더링 중 · ${st.done ?? 0}/${st.total} (${zLabel})`)
+          const pct = typeof st.percent === 'number' ? st.percent : Math.round(((st.done ?? 0) / st.total) * 100)
+          setRenderPercent(pct)
+          const stepText = st.stage === 'preparing'
+            ? '씬 준비 중'
+            : st.stage === 'encoding'
+              ? '이미지 저장 중'
+              : st.totalSamples
+                ? `${st.sample ?? 0}/${st.totalSamples} 샘플`
+                : '렌더 중'
+          const eta = formatRemaining(st.remainingSec)
+          setRenderMsg(`Blender ${quality.toUpperCase()} · ${zLabel} (${Math.min(st.total, (st.done ?? 0) + 1)}/${st.total}) · ${stepText}${eta ? ' · ' + eta : ''}`)
         }
       } catch {
         // Ignore transient poll errors while Blender runs.
@@ -591,8 +765,13 @@ export function PhotoTour({
       })
       const json = (await resp.json()) as {
         ok?: boolean
+        cancelled?: boolean
         error?: string
         results?: RenderResult[]
+      }
+      if (json.cancelled) {
+        warn('Blender 렌더링을 취소했어요.')
+        return
       }
       if (!resp.ok || !json.ok || !json.results?.length) {
         throw new Error(json.error || 'Blender 렌더링 결과를 받지 못했어요.')
@@ -627,6 +806,7 @@ export function PhotoTour({
       window.clearInterval(poll)
       setBlenderBusy(false)
       setRenderMsg('')
+      setRenderPercent(0)
     }
   }
   const switchComparison=(side:'before'|'after'|'split')=>{
@@ -775,41 +955,75 @@ export function PhotoTour({
                 <strong>{stationName(id)}</strong>
                 <span>{renderMsg || (remote.working?'클라우드 원본 처리 중':remote.message && !settings ? remote.message : '') || (decorShot && approved && stale ? '소품 4K 준비 완료 · 이미지 관리에서 검토' : decorJob.status && !decorShot && !compareMode && !draft && !decorJob.status.endsWith('완료') ? decorJob.status : headingStatus)}</span>
               </div>
+              {decorShot && approved && stale && !draft && !compareMode && (
+                <button
+                  type="button"
+                  className="tourGlass tourQuickReview"
+                  onClick={() => { preview(decorShot); edit(false); warn('') }}
+                >
+                  <Sparkles /> 소품 4K 검토
+                </button>
+              )}
             </div>
+            {(blenderBusy || decorJob.progress?.busy) && (
+              <div className="tourProgress tourGlass" role="status" aria-live="polite">
+                <div className="tourProgressRow">
+                  <span>{renderMsg || decorJob.progress?.status || 'Blender 4K 렌더 중...'}</span>
+                  <strong>{blenderBusy ? renderPercent : (decorJob.progress?.percent ?? 0)}%</strong>
+                  <button type="button" onClick={() => void cancelRender()}>취소</button>
+                </div>
+                <div className="tourProgressTrack">
+                  <div
+                    className="tourProgressFill"
+                    style={{ width: `${Math.max(3, blenderBusy ? renderPercent : (decorJob.progress?.percent ?? 0))}%` }}
+                  />
+                </div>
+              </div>
+            )}
             <div className="tourTools tourGlass">
               {blenderOk && (
-                <button
+                <TourTipButton
                   disabled={!loaded || blenderBusy || saving || !!draft || !!compareMode || !planned.some(c=>c.id===id)}
-                  aria-label="Blender 참고 렌더"
-                  title="현재 방 Blender 참고 렌더 (4K)"
+                  label="Blender 참고 렌더"
+                  tipTitle="Blender 4K 실사 렌더"
+                  tipDesc="현재 방 시점을 Blender 실사로 다시 촬영"
                   onClick={() => runBlenderRender([id], '4k')}
                 >
                   <Sparkles />
-                </button>
+                </TourTipButton>
               )}
-              <button
-                aria-label="미니 평면도"
-                aria-pressed={map}
-                title="미니 평면도"
+              <TourTipButton
+                label="미니 평면도"
+                pressed={map}
+                tipTitle="미니 평면도"
+                tipDesc={map ? '미니맵 숨기기' : '미니맵 표시하기'}
                 onClick={() => showMap(!map)}
               >
                 <MapIcon />
-              </button>
-              <button title="360° VR 저장" aria-label="360° VR 저장" disabled={loading||!src} onClick={download}>
+              </TourTipButton>
+              <TourTipButton
+                label="360° VR 저장"
+                tipTitle="360° 이미지 저장"
+                tipDesc="현재 파노라마 이미지를 파일로 저장"
+                disabled={loading||!src}
+                onClick={download}
+              >
                 <Download />
-              </button>
-              <button
-                title="이미지 관리"
-                aria-label="이미지 관리"
-                aria-pressed={settings}
+              </TourTipButton>
+              <TourTipButton
+                label="이미지 관리"
+                pressed={settings}
+                tipTitle="이미지 관리"
+                tipDesc="파노라마 교체·비교 및 렌더링 설정"
                 onClick={() => {setCompareMode('');setCompareSide('before');edit(!settings)}}
               >
                 <Settings2 />
-              </button>
+              </TourTipButton>
               {document.fullscreenEnabled && (
-                <button
-                  aria-label="전체화면"
-                  title="전체화면"
+                <TourTipButton
+                  label="전체화면"
+                  tipTitle={full ? '전체화면 종료' : '전체화면'}
+                  tipDesc="실사 VR 화면을 전체화면으로 전환"
                   onClick={async () => {
                     try {
                       if (full) await document.exitFullscreen()
@@ -820,58 +1034,51 @@ export function PhotoTour({
                   }}
                 >
                   {full ? <Shrink /> : <Expand />}
-                </button>
+                </TourTipButton>
+              )}
+              {!draft && !compareMode && (
+                <>
+                  <span className="tourToolsSep" aria-hidden="true" />
+                  <TourTipButton
+                    label="실시간 3D"
+                    tipTitle="실시간 3D 1인칭 걷기"
+                    tipDesc="현재 위치에서 자유롭게 걸어 다니며 3D 공간 체험"
+                    disabled={loading||saving||blenderBusy}
+                    onClick={() => toLive(false)}
+                  >
+                    <Move3d />
+                  </TourTipButton>
+                  <TourTipButton
+                    label="WebXR 헤드셋"
+                    tipTitle="VR 헤드셋 모드 (WebXR)"
+                    tipDesc="VR 기기(헤드셋)로 입체 실감 화면 전환"
+                    disabled={loading||saving||blenderBusy}
+                    onClick={() => toLive(true)}
+                  >
+                    <Glasses />
+                  </TourTipButton>
+                </>
               )}
             </div>
             {map && !settings && !draft && !compareMode && (
-              <PhotoNavigationMap viewer={viewer} point={point} plan={plan} cameras={allCameras}
-                onSelect={go} disabled={loading||saving||blenderBusy||!loaded} stale={stale}/>
+              <PhotoNavigationMap
+                viewer={viewer}
+                point={point}
+                plan={plan}
+                cameras={allCameras}
+                onSelect={go}
+                onAddPin={() => { warn(''); position(true) }}
+                canAddPin={planned.some(c => c.id === roomId)}
+                disabled={loading||saving||blenderBusy||!loaded}
+                stale={stale}
+              />
             )}
-            {!draft&&!settings&&!compareMode&&roomStations.length>0&&<div className="tourStations tourGlass" role="group" aria-label="공간 내 촬영 지점">
-              <button disabled={loading||saving||blenderBusy||!loaded||!planned.some(c=>c.id===roomId)} onClick={()=>{warn('');position(true)}}>＋ 시점 추가<small>5 cm 단위</small></button>
-              {roomStations.map(({camera:c})=><button key={c.id} type="button" disabled={loading||saving||blenderBusy} aria-pressed={id===c.id} onClick={()=>go(c.id)}>{stationLabel(c.id)}<small>{approvedCapture(entries[c.id],c.id)?'등록 이미지':remote.available(c.id)?'클라우드':artifactFor(c.id)?'Blender':original[c.id]?'등록 이미지':detail(c.id)?'촬영 가능':'3D 미리보기'}</small></button>)}
-            </div>}
             {!draft&&!settings&&compareMode&&compared&&<div className="tourCompare tourGlass" role="group" aria-label="동일 시점 비교">
               <button disabled={loading} aria-pressed={compareSide==='before'} onClick={()=>switchComparison('before')}>기준 이미지</button>
               <button disabled={loading} aria-pressed={compareSide==='after'} onClick={()=>switchComparison('after')}>{compareMode==='layout'?otherLayout?.name:compareMode==='previous'?'이전 이미지':'참고 렌더'}</button>
               <button disabled={loading} aria-pressed={compareSide==='split'} onClick={()=>switchComparison('split')}>좌우 분할</button>
               <button disabled={loading} aria-label="비교 닫기" onClick={()=>{switchComparison('before');setCompareMode('')}}><X/></button>
             </div>}
-            {!draft && !compareMode && (
-              <div className="tourNav vr-bar tourGlass">
-                <div className="vr-rooms">
-                  {zones.map((z) => {
-                    const thumb =
-                      approvedCapture(entries[z], z)?.thumbnail ??
-                      artifactFor(z)?.thumbnail ??
-                      original[z] ?? artifactShots[z]?.thumbnail ??
-                      liveShots[`${rev}:${z}:${height}`]?.thumbnail
-                    return (
-                      <button key={z} aria-pressed={roomId === z} onClick={() => go(z)}>
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt=""
-                            style={{ objectPosition: z === 'living' ? '93% center' : '47% center' }}
-                          />
-                        ) : (
-                          <span className="tourThumbFallback" aria-hidden="true">
-                            {zoneNames[z]}
-                          </span>
-                        )}
-                        {zoneNames[z]}
-                      </button>
-                    )
-                  })}
-                </div>
-                <button title="실시간 3D" aria-label="실시간 3D" disabled={loading||saving||blenderBusy} onClick={() => toLive(false)}>
-                  <Move3d />
-                </button>
-                <button title="WebXR 헤드셋" aria-label="WebXR 헤드셋" disabled={loading||saving||blenderBusy} onClick={() => toLive(true)}>
-                  <Glasses />
-                </button>
-              </div>
-            )}
             {settings && (
               <section className="tourSettings tourGlass">
                 <div>
@@ -909,6 +1116,17 @@ export function PhotoTour({
                     onChange={(e) => eye(e.target.valueAsNumber || 0)}
                   />
                 </label>
+                <button
+                  disabled={loading || saving || blenderBusy || !loaded || !planned.some(c => c.id === roomId)}
+                  onClick={() => {
+                    edit(false)
+                    warn('')
+                    position(true)
+                  }}
+                >
+                  <Plus />
+                  새 촬영 시점 추가 (5 cm 단위)
+                </button>
                 {(canCompare(entry?.candidate)||canCompare(entry?.previous))&&<button disabled={loading||saving||blenderBusy} onClick={()=>{setCompareMode(canCompare(entry?.candidate)?'candidate':'previous');setCompareSide('before');edit(false)}}><Columns2/> 동일 시점 비교</button>}
                 {(entry?.candidate||entry?.previous)&&!canCompare(entry?.candidate)&&!canCompare(entry?.previous)&&<small>촬영 위치나 도면이 달라 직접 비교할 수 없어요.</small>}
                 {blenderOk && (
@@ -1075,14 +1293,19 @@ export function PhotoTour({
           </>
         )}
         {!draft && (
-          <button
-            className="tourHide tourGlass"
-            title="화면 도구 전환"
-            aria-label="화면 도구 전환"
-            onClick={() => {setCompareMode('');setCompareSide('before');hide(!immersive)}}
-          >
-            {immersive ? <Eye /> : <EyeOff />}
-          </button>
+          <div className="tourHide">
+            <TourTipButton
+              className="tourGlass"
+              placement="top"
+              align="left"
+              label="화면 도구 전환"
+              tipTitle={immersive ? '화면 도구 보이기' : '화면 도구 숨기기'}
+              tipDesc="UI 버튼을 숨기고 실사 화면만 감상"
+              onClick={() => {setCompareMode('');setCompareSide('before');hide(!immersive)}}
+            >
+              {immersive ? <Eye /> : <EyeOff />}
+            </TourTipButton>
+          </div>
         )}
         {notice && (
           <div className="tourNotice tourGlass" role="alert">

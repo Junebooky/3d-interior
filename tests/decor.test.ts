@@ -7,6 +7,8 @@ import { build } from '../src/architecture.ts'
 import { create, initial, reflectItem, parse } from '../src/project.ts'
 import { inspect } from '../src/checks.ts'
 import { revision } from '../src/tour-data.ts'
+import { parseBlenderProgressLine, parseRemainingSeconds } from '../model/render-bridge.ts'
+import { decorStationsFor, formatRemaining } from '../src/decor-stations.ts'
 
 test('decor fits the furnished mirrored plan and round trips without touching existing pieces', () => {
   const p = initial(),
@@ -42,4 +44,34 @@ test('decor fits the same metric bounds in the editor and offline export with ta
       if (kind === 'oliveTree' || kind === 'strelitzia') assert.ok(surfaces.includes('foliage'))
     }
   }
+})
+
+test('decor stations map balcony, entry, hall, dress and pantry to visible VR stations', () => {
+  const p = initial()
+  const l = p.layouts[p.active]
+  const h = build(p.config, p.doorWidths, p.mirrored, l.builtIns)
+  const roomCenter = (id: string) => {
+    const r = h.rooms.find((v) => v.id === id)!
+    return { ...create('strelitzia'), x: r.x, y: r.y }
+  }
+  assert.deepEqual(decorStationsFor(h, p, roomCenter('living')), ['living'])
+  assert.deepEqual(decorStationsFor(h, p, roomCenter('balcony')), ['east'])
+  assert.deepEqual(decorStationsFor(h, p, roomCenter('entry')), ['living-entry', 'living'])
+  assert.deepEqual(decorStationsFor(h, p, roomCenter('dress')), ['master'])
+  assert.deepEqual(decorStationsFor(h, p, roomCenter('pantry')), ['kitchen'])
+})
+
+test('Blender Cycles stdout parser extracts station, sample progress and remaining time', () => {
+  assert.deepEqual(parseBlenderProgressLine('STUDIO_STATION living-entry'), {
+    event: 'station',
+    station: 'living-entry',
+  })
+  assert.deepEqual(
+    parseBlenderProgressLine('Fra:1 Mem:612.00M | Remaining:01:24.35 | Sample 48/128'),
+    { event: 'sample', sample: 48, totalSamples: 128, remainingSec: 84 },
+  )
+  assert.deepEqual(parseBlenderProgressLine("Saved: '/tmp/living.png'"), { event: 'saved' })
+  assert.equal(parseRemainingSeconds('01:02:05.00'), 3725)
+  assert.equal(formatRemaining(84), '약 1분 24초 남음')
+  assert.equal(formatRemaining(32), '약 32초 남음')
 })

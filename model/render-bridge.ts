@@ -1,6 +1,6 @@
 import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -70,21 +70,74 @@ async function pngToJpegBase64(pngPath: string, jpgPath: string, q = 93): Promis
   ])
   return 'data:image/jpeg;base64,' + readFileSync(jpgPath).toString('base64')
 }
-function runBlender(blenderPath: string, envVars: Record<string, string>) {
+export function parseRemainingSeconds(raw: string): number | null {
+  const parts = raw.trim().split(':').map(Number)
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null
+  if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1])
+  if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2])
+  return null
+}
+
+export type BlenderProgressEvent =
+  | { event: 'station'; station: string }
+  | { event: 'sample'; sample: number; totalSamples: number; remainingSec: number | null }
+  | { event: 'saved' }
+
+export function parseBlenderProgressLine(line: string): BlenderProgressEvent | null {
+  const station = line.match(/STUDIO_STATION\s+([a-z0-9-]+)/i)
+  if (station) return { event: 'station', station: station[1] }
+  const sample = line.match(/Sample\s+(\d+)\s*\/\s*(\d+)/i)
+  if (sample) {
+    const rem = line.match(/Remaining:\s*([0-9:.]+)/i)
+    return {
+      event: 'sample',
+      sample: Number(sample[1]),
+      totalSamples: Number(sample[2]),
+      remainingSec: rem ? parseRemainingSeconds(rem[1]) : null,
+    }
+  }
+  if (/^\s*Saved:\s*['"].*\.png['"]/i.test(line)) return { event: 'saved' }
+  return null
+}
+
+function runBlender(
+  blenderPath: string,
+  envVars: Record<string, string>,
+  hooks?: {
+    onSpawn?: (child: ChildProcess) => void
+    onEvent?: (ev: BlenderProgressEvent) => void
+    isCancelled?: () => boolean
+  },
+) {
   return new Promise<void>((resolveRender, rejectRender) => {
     const child = spawn(
       blenderPath,
       ['-b', '--factory-startup', '--python-exit-code', '1', '-P', 'model/tour.py'],
       { env: { ...process.env, ...envVars } },
     )
-    child.stdout?.resume()
+    hooks?.onSpawn?.(child)
+    let outBuf = ''
+    child.stdout?.on('data', (d) => {
+      outBuf += String(d)
+      const lines = outBuf.split(/[\r\n]+/)
+      outBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        const ev = parseBlenderProgressLine(line)
+        if (ev) hooks?.onEvent?.(ev)
+      }
+    })
     let stderr = ''
     child.stderr?.on('data', (d) => {
       stderr += String(d)
     })
     child.on('error', rejectRender)
     child.on('exit', (code) => {
-      if (code === 0) resolveRender()
+      if (outBuf) {
+        const ev = parseBlenderProgressLine(outBuf)
+        if (ev) hooks?.onEvent?.(ev)
+      }
+      if (hooks?.isCancelled?.()) rejectRender(new Error('렌더링을 취소했어요.'))
+      else if (code === 0) resolveRender()
       else rejectRender(new Error(`Blender 렌더 실패 (${code}): ${stderr.slice(-240)}`))
     })
   })
@@ -101,10 +154,50 @@ function verifiedCapture(dir:string,id:StationId) {
 }
 const WINDOW_ROOMS = new Set<Zone>(['living', 'kitchen', 'master', 'west', 'east'])
 
+type RenderProgress = {
+  done: number
+  total: number
+  currentZone: string
+  stage: '' | 'preparing' | 'rendering' | 'encoding'
+  sample: number
+  totalSamples: number
+  percent: number
+  remainingSec: number | null
+  quality: '' | '2k' | '4k' | '8k'
+  source: '' | 'manual' | 'decor'
+  startedAt: number | null
+}
+
+function emptyProgress(): RenderProgress {
+  return {
+    done: 0,
+    total: 0,
+    currentZone: '',
+    stage: '',
+    sample: 0,
+    totalSamples: 0,
+    percent: 0,
+    remainingSec: null,
+    quality: '',
+    source: '',
+    startedAt: null,
+  }
+}
+
 export function tourRenderBridge(): Plugin {
   let analyzing = false
   let busy = false
-  let progress = { done: 0, total: 0, currentZone: '' }
+  let cancelled = false
+  let activeChild: ChildProcess | null = null
+  let progress: RenderProgress = emptyProgress()
+
+  const computePercent = () => {
+    if (!progress.total) return 0
+    if (progress.stage === 'preparing') return 4
+    if (progress.stage === 'encoding') return 98
+    const frac = progress.totalSamples > 0 ? Math.min(1, progress.sample / progress.totalSamples) : 0
+    return Math.max(5, Math.min(97, Math.round(((progress.done + frac) / progress.total) * 100)))
+  }
 
   const attach = (middlewares: { use: (fn: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) => {
     middlewares.use(async (req, res, next) => {
@@ -194,6 +287,30 @@ export function tourRenderBridge(): Plugin {
         sendJson(res, 200, { available: !!blenderPath, busy, ...progress })
         return
       }
+      if (url === '/api/render-tour/cancel' && req.method === 'POST') {
+        if (
+          req.headers.origin &&
+          !['http://' + req.headers.host, 'https://' + req.headers.host].includes(req.headers.origin)
+        ) {
+          return sendJson(res, 403, { ok: false, error: '로컬 편집기에서만 취소할 수 있어요.' })
+        }
+        if (busy && activeChild) {
+          cancelled = true
+          const child = activeChild
+          try {
+            child.kill('SIGTERM')
+          } catch {}
+          setTimeout(() => {
+            try {
+              if (child.exitCode === null) child.kill('SIGKILL')
+            } catch {}
+          }, 2000).unref()
+          sendJson(res, 200, { ok: true, cancelled: true })
+          return
+        }
+        sendJson(res, 200, { ok: true, cancelled: false })
+        return
+      }
       if (url === '/api/render-tour/artifacts' && req.method === 'GET') {
         try {
           const tourDir=resolve('artifacts/tour')
@@ -259,27 +376,73 @@ export function tourRenderBridge(): Plugin {
             }
           }
 
-          progress = { done: 0, total: targetZones.length, currentZone: targetZones[0] }
+          progress = {
+            done: 0,
+            total: targetZones.length,
+            currentZone: targetZones[0],
+            stage: 'preparing',
+            sample: 0,
+            totalSamples: samples,
+            percent: 4,
+            remainingSec: null,
+            quality,
+            source: payload.decorPreview === true ? 'decor' : 'manual',
+            startedAt: Date.now(),
+          }
+          cancelled = false
           await execFileAsync(process.execPath, ['--experimental-strip-types', 'model/tour.ts', reqPath, String(height), targetZones.join(',')], {env:{...process.env,STUDIO_TOUR_OUTPUT:tourDir}})
+          if (cancelled) throw new Error('렌더링을 취소했어요.')
 
+          progress = { ...progress, stage: 'rendering', percent: 6 }
           const poll = setInterval(() => {
             const doneCount = targetZones.filter((z) => existsSync(resolve(tourDir, `${z}.png`))).length
-            const nextZone = targetZones.find((z) => !existsSync(resolve(tourDir, `${z}.png`))) ?? targetZones.at(-1) ?? ''
-            progress = { done: doneCount, total: targetZones.length, currentZone: nextZone }
+            if (doneCount > progress.done) {
+              const nextZone = targetZones.find((z) => !existsSync(resolve(tourDir, `${z}.png`))) ?? targetZones.at(-1) ?? ''
+              progress = { ...progress, done: doneCount, currentZone: nextZone }
+              progress.percent = computePercent()
+            }
           }, 500)
 
           try {
-            await runBlender(blenderPath, {
-              STUDIO_TOUR_OUTPUT: tourDir,
-              WIDTH: String(width),
-              SAMPLES: String(samples),
-              DENOISE: '1',
-              ROOMS: targetZones.join(','),
-            })
+            await runBlender(
+              blenderPath,
+              {
+                STUDIO_TOUR_OUTPUT: tourDir,
+                WIDTH: String(width),
+                SAMPLES: String(samples),
+                DENOISE: '1',
+                ROOMS: targetZones.join(','),
+              },
+              {
+                onSpawn: (child) => {
+                  activeChild = child
+                },
+                isCancelled: () => cancelled,
+                onEvent: (ev) => {
+                  if (ev.event === 'station') {
+                    progress = { ...progress, stage: 'rendering', currentZone: ev.station, sample: 0, remainingSec: null }
+                  } else if (ev.event === 'sample') {
+                    progress = {
+                      ...progress,
+                      stage: 'rendering',
+                      sample: ev.sample,
+                      totalSamples: ev.totalSamples || samples,
+                      remainingSec: ev.remainingSec,
+                    }
+                  } else if (ev.event === 'saved') {
+                    const nextDone = Math.min(progress.total, progress.done + 1)
+                    progress = { ...progress, done: nextDone, sample: progress.totalSamples, remainingSec: 0 }
+                  }
+                  progress.percent = computePercent()
+                },
+              },
+            )
           } finally {
+            activeChild = null
             clearInterval(poll)
           }
 
+          progress = { ...progress, stage: 'encoding', percent: 98, remainingSec: null }
           const results: { id: StationId; width: number; dataUrl: string; capture:RenderCapture }[] = []
           for (const z of targetZones) {
             const pngPath = resolve(tourDir, `${z}.png`)
@@ -287,13 +450,23 @@ export function tourRenderBridge(): Plugin {
             if (!existsSync(pngPath)) continue
             let dataUrl = await pngToJpegBase64(pngPath, tourJpg, 93)
             if (process.env.FORCE_OUTLOOK === '1' && WINDOW_ROOMS.has(stationRoom(z))) {
-              progress = { done: results.length, total: targetZones.length, currentZone: z }
-              await runBlender(blenderPath, {
-                STUDIO_TOUR_OUTPUT: tourDir,
-                WIDTH: String(width),
-                ROOM: z,
-                OUTLOOK: '1',
-              })
+              progress = { ...progress, done: results.length, total: targetZones.length, currentZone: z }
+              await runBlender(
+                blenderPath,
+                {
+                  STUDIO_TOUR_OUTPUT: tourDir,
+                  WIDTH: String(width),
+                  ROOM: z,
+                  OUTLOOK: '1',
+                },
+                {
+                  onSpawn: (child) => {
+                    activeChild = child
+                  },
+                  isCancelled: () => cancelled,
+                },
+              )
+              activeChild = null
               const winPng = resolve(tourDir, `${z}-window.png`)
               if (existsSync(winPng)) dataUrl = await pngToJpegBase64(winPng, tourJpg, 93)
             }
@@ -308,11 +481,17 @@ export function tourRenderBridge(): Plugin {
             throw new Error('현재 시안과 렌더링 가구 데이터가 일치하지 않아요.')
           sendJson(res, 200, { ok: true, results, audit })
         } catch (err) {
-          sendJson(res, 500, { ok: false, error: (err as Error).message || '렌더링 중 오류가 발생했어요.' })
+          sendJson(res, cancelled ? 499 : 500, {
+            ok: false,
+            cancelled,
+            error: (err as Error).message || '렌더링 중 오류가 발생했어요.',
+          })
         } finally {
+          activeChild = null
+          cancelled = false
           busy = false
           if(scratch)rmSync(scratch,{recursive:true,force:true})
-          progress = { done: 0, total: 0, currentZone: '' }
+          progress = emptyProgress()
         }
         return
       }

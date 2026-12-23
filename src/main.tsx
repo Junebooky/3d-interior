@@ -219,6 +219,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     [, bumpCover] = useState(0),
     [vrMode, setVrMode] = useState(false),
     [photos, setPhotos] = useState(false),
+    [photoStation, setPhotoStation] = useState<import('./tour-data.ts').StationId | undefined>(undefined),
     [residents, setResidents] = useState({ woman: false, man: false })
   const [finishCategory, setFinishCategory] = useState<FinishCategory>('style')
   const [bathCategory, setBathCategory] = useState<BathCategory>('wall')
@@ -787,9 +788,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
         <PhotoTour
           cloudOwner={sync.tourOwner}
           decorJob={decorJob}
+          initialStation={photoStation}
           project={project}
           pin={pt=>commit(revise({vrPins:[...(layout.vrPins??[]),pt]}))}
-          close={() => setPhotos(false)}
+          close={() => { setPhotos(false); setPhotoStation(undefined) }}
           live={async (id, headset, station) => {
             setPhotos(false)
             if (!vrMode) toggleVrMode(true)
@@ -979,11 +981,50 @@ function App({ start, problem }: { start: Project; problem: string }) {
             disabled={!!proposed}
             title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : decorJob.status || undefined}
             className={vrMode ? 'on' : ''}
-            onClick={() => setPhotos(true)}
+            onClick={() => { setPhotoStation(undefined); setPhotos(true) }}
           >
             실사 VR
           </button>
         </div>
+        {!photos && decorJob.progress.visible && (
+          <div className={'renderProgress glass' + (decorJob.progress.failed ? ' fail' : '')} role="status" aria-live="polite">
+            <div className="renderProgressTop">
+              <span className="renderProgressLabel">{decorJob.progress.status}</span>
+              {decorJob.progress.busy && <strong className="renderProgressPct">{decorJob.progress.percent}%</strong>}
+              <div className="renderProgressActions">
+                {decorJob.progress.completedZones.length > 0 && (
+                  <button
+                    type="button"
+                    className="on"
+                    onClick={() => {
+                      setPhotoStation(decorJob.progress.completedZones.at(-1))
+                      setPhotos(true)
+                    }}
+                  >
+                    VR 보기
+                  </button>
+                )}
+                {decorJob.progress.busy ? (
+                  <button type="button" onClick={() => void decorJob.cancel()}>
+                    취소
+                  </button>
+                ) : (
+                  <button type="button" aria-label="렌더 알림 닫기" onClick={decorJob.dismiss}>
+                    <X />
+                  </button>
+                )}
+              </div>
+            </div>
+            {decorJob.progress.busy && (
+              <div className="renderProgressTrack">
+                <div
+                  className="renderProgressFill"
+                  style={{ width: `${Math.max(4, decorJob.progress.percent)}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
         <div className="modes glass">
           {modes.map(([id, name, Icon]) => (
             <button key={id} className={id === mode ? 'activeMode' : ''} onClick={() => modeTo(id)}>

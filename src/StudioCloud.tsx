@@ -1,6 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { cloud, isStarter, decide, fingerprint, push, fetchProject, type Base } from './studioSync.ts'
+import {
+  SHOWCASE_HASH_KEY,
+  cloud,
+  isStarter,
+  decide,
+  fetchProject,
+  fetchPublicShowcase,
+  fetchShowcaseOwnerStatus,
+  fingerprint,
+  push,
+  setShowcaseEnabled,
+  shouldUsePublicShowcase,
+  uploadLocalPanoramasToPublic,
+  type Base,
+  type ShowcaseOwnerStatus,
+} from './studioSync.ts'
+import { stationName, isStation } from './tour-data.ts'
 import type { Project } from './project.ts'
 
 type Phase = 'off' | 'choose' | 'sync' | 'ready' | 'error'
@@ -22,6 +38,15 @@ export function useStudioCloud({
   const [remote, setRemote] = useState(0)
   const [history, list] = useState<number[]>([])
   const [working, busy] = useState(false)
+  const [showcase, setShowcase] = useState<ShowcaseOwnerStatus>({
+    isOwner: false,
+    enabled: false,
+    revision: 0,
+    panoCount: 0,
+  })
+  const [localArtifactsOk, setLocalArtifactsOk] = useState(false)
+  const [vrUploadMsg, setVrUploadMsg] = useState('')
+  const [vrUploading, setVrUploading] = useState(false)
   const applyLatest = useRef(apply)
   applyLatest.current = apply
   const current = useRef(project)
@@ -177,6 +202,27 @@ export function useStudioCloud({
     window.addEventListener('online', retry)
     return () => window.removeEventListener('online', retry)
   }, [owner, phase])
+  useEffect(() => {
+    if (!visible || !owner) {
+      setShowcase({ isOwner: false, enabled: false, revision: 0, panoCount: 0 })
+      return
+    }
+    let alive = true
+    void fetchShowcaseOwnerStatus(owner).then((s) => {
+      if (alive) setShowcase(s)
+    })
+    fetch('/api/render-tour/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { available?: boolean } | null) => {
+        if (alive) setLocalArtifactsOk(!!d?.available)
+      })
+      .catch(() => {
+        if (alive) setLocalArtifactsOk(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [owner, visible, remote])
   const label = owner
     ? phase === 'choose'
       ? '동기화 확인 필요'
@@ -256,6 +302,34 @@ export function useStudioCloud({
               회원가입
             </button>
           </div>
+          {shouldUsePublicShowcase() && (
+            <button
+              type="button"
+              className="wide"
+              disabled={working}
+              onClick={async () => {
+                busy(true)
+                try {
+                  const pub = await fetchPublicShowcase()
+                  if (!pub) {
+                    info('공개된 대표 시안이 없어요.')
+                    return
+                  }
+                  try {
+                    localStorage.setItem(SHOWCASE_HASH_KEY, pub.hash)
+                  } catch {}
+                  applyLatest.current(pub.project)
+                  info('대표 시안(v' + pub.revision + ')을 불러왔어요.')
+                } catch {
+                  info('대표 시안을 불러오지 못했어요.')
+                } finally {
+                  busy(false)
+                }
+              }}
+            >
+              대표 시안 다시 불러오기
+            </button>
+          )}
         </form>
       ) : (
         <>
@@ -341,6 +415,72 @@ export function useStudioCloud({
                 </button>
               ))}
             </details>
+          )}
+          {showcase.isOwner && (
+            <div className="studioShowcaseBox">
+              <small>
+                <strong>공개 대표 시안 (비로그인 기본 화면)</strong>
+                <br />
+                {showcase.enabled
+                  ? `공개 중 · v${showcase.revision} · 실사 VR ${showcase.panoCount}개 공유`
+                  : `비공개 · 실사 VR ${showcase.panoCount}개 저장됨`}
+              </small>
+              <button
+                type="button"
+                className="wide"
+                disabled={working || vrUploading}
+                onClick={async () => {
+                  if (!owner) return
+                  busy(true)
+                  try {
+                    const next = await setShowcaseEnabled(owner, !showcase.enabled, current.current)
+                    setShowcase((prev) => ({ ...prev, enabled: next.enabled, revision: next.revision }))
+                    info(
+                      next.enabled
+                        ? '비로그인 방문자에게 이 시안이 기본으로 공개돼요.'
+                        : '대표 시안 공개를 껐어요.',
+                    )
+                  } catch {
+                    info('공개 설정을 변경하지 못했어요.')
+                  } finally {
+                    busy(false)
+                  }
+                }}
+              >
+                {showcase.enabled ? '대표 시안 공개 끄기' : '대표 시안 공개 켜기'}
+              </button>
+              {localArtifactsOk && (
+                <button
+                  type="button"
+                  className="wide primary"
+                  disabled={working || vrUploading}
+                  onClick={async () => {
+                    if (!owner) return
+                    setVrUploading(true)
+                    setVrUploadMsg('로컬 4K 실사 VR 목록 확인 중...')
+                    try {
+                      const res = await uploadLocalPanoramasToPublic(owner, (done, total, st) => {
+                        const label = isStation(st) ? stationName(st) : st
+                        setVrUploadMsg(`실사 VR 업로드 중 (${done}/${total}) · ${label}`)
+                      })
+                      setShowcase((prev) => ({ ...prev, panoCount: res.uploaded }))
+                      setVrUploadMsg(
+                        res.failed.length
+                          ? `실사 VR ${res.uploaded}/${res.total}개 공유 완료 (실패 ${res.failed.length}개)`
+                          : `실사 VR ${res.uploaded}개 지점 클라우드 공유 완료!`,
+                      )
+                    } catch (e) {
+                      setVrUploadMsg(e instanceof Error ? e.message : '실사 VR 업로드에 실패했어요.')
+                    } finally {
+                      setVrUploading(false)
+                    }
+                  }}
+                >
+                  {vrUploading ? '실사 VR 업로드 중...' : '실사 VR 4K 클라우드 공유 (로컬 → 웹)'}
+                </button>
+              )}
+              {vrUploadMsg && <small className="studioShowcaseMsg">{vrUploadMsg}</small>}
+            </div>
           )}
           <div className="actions">
             <button disabled={working} onClick={() => void sync()}>
