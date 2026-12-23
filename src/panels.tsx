@@ -180,9 +180,13 @@ const iconMap: Record<Exclude<Kind,DecorKind>, typeof Box> = {
 const furnitureCategories = ["화분·오브제","미술작품·거울","중문·파티션","소파","냉장고","침대","테이블·의자","책상·모니터","TV·오디오","옷장·수납장","세탁·건조","생활가전","조명","커튼·러그","생활용품","직접 만들기"] as const
 type FurnitureCategory = (typeof furnitureCategories)[number]
 const categoryByKind: Record<Kind, FurnitureCategory> = {
-  strelitzia:'화분·오브제', oliveTree:'화분·오브제', budVase:'화분·오브제',
-  archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울',
+  strelitzia:'화분·오브제', oliveTree:'화분·오브제', budVase:'화분·오브제', monstera:'화분·오브제', bonsaiPine:'화분·오브제',
+  archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울', archMirror:'미술작품·거울', woodRelief:'미술작품·거울',
   entrySlider:'중문·파티션', oakScreen:'중문·파티션',
+  phPendant:'조명', mushroomLamp:'조명', arcFloorLamp:'조명', wallSconce:'조명',
+  boucleChair:'테이블·의자', rattanBench:'테이블·의자', travertineTable:'테이블·의자', islandStool:'테이블·의자', knitPouf:'테이블·의자',
+  rattanCabinet:'옷장·수납장', magazineRack:'옷장·수납장',
+  turntableStand:'TV·오디오',
   sofa: '소파',
   homeSofa: '소파',
   fridge: '냉장고',
@@ -231,8 +235,16 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
     (!category || categoryByKind[k] === category) &&
     searchable(name + ' ' + categoryByKind[k] + (isDecor(k) ? ' 소품 인테리어 ' + ({
       strelitzia:'식물 플랜테리어', oliveTree:'식물 플랜테리어', budVase:'꽃병',
-      archPrint:'그림 아트 포스터', mistPrint:'그림 아트 포스터', haloMirror:'미러',
-      entrySlider:'현관 유리문 슬라이딩', oakScreen:'가벽 칸막이'
+      monstera:'식물 플랜테리어 화초', bonsaiPine:'식물 플랜테리어 분재 소나무',
+      archPrint:'그림 아트 포스터', mistPrint:'그림 아트 포스터', haloMirror:'미러 벽거울',
+      archMirror:'전신거울 스탠딩미러', woodRelief:'그림 아트 우드액자',
+      entrySlider:'현관 유리문 슬라이딩', oakScreen:'가벽 칸막이',
+      phPendant:'천장등 식탁등 펜던트등', mushroomLamp:'단스탠드 무드등 협탁조명',
+      arcFloorLamp:'장스탠드 플로어스탠드 거실조명', wallSconce:'벽등 브라켓 무드조명',
+      boucleChair:'1인용소파 라운지체어 안락의자', rattanBench:'벤치 라탄 긴의자',
+      travertineTable:'사이드테이블 협탁 보조테이블 대리석', islandStool:'바체어 바스툴 홈바의자',
+      knitPouf:'스툴 오토만 발받침 좌식', rattanCabinet:'수납장 거실장 라탄장 협탁',
+      magazineRack:'북선반 잡지꽂이 책꽂이', turntableStand:'LP장 레코드 턴테이블 오디오장'
     })[k] : '')).includes(searchable(needle)),
   )
   const visible=(a:Asset)=>(!category||categoryByKind[a.kind]===category)&&searchable(a.name+a.brand+categoryByKind[a.kind]).includes(searchable(needle))

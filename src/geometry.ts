@@ -7,7 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BayCover, House, Part, Room, Swing } from './architecture.ts'
 import { rad } from './architecture.ts'
 import { createTilePBR, createWallpaperPBR, createWoodBumpMap } from './materials.ts'
-import { defaultBath, hardwareColors, type Item, type Style } from './project.ts'
+import { CLOUD_MODEL_URL_RE, defaultBath, hardwareColors, type Item, type Style } from './project.ts'
 import palette from '../model/palette.json' with { type: 'json' }
 
 export function dispose(group: T.Object3D) {
@@ -1904,14 +1904,22 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
   return root
 }
 export async function readModel(src: string) {
-  const bytes = Uint8Array.from(atob(src.split(',')[1]), (v) => v.charCodeAt(0))
+  let buffer: ArrayBuffer
+  if (CLOUD_MODEL_URL_RE.test(src)) {
+    const res = await fetch(src)
+    if (!res.ok) throw Error('클라우드 3D 모델을 불러올 수 없어요.')
+    buffer = await res.arrayBuffer()
+  } else {
+    const bytes = Uint8Array.from(atob(src.split(',')[1]), (v) => v.charCodeAt(0))
+    buffer = bytes.buffer
+  }
   const manager = new T.LoadingManager()
   manager.setURLModifier((url) => {
     if (!url.startsWith('data:') && !url.startsWith('blob:'))
       throw Error('외부 참조가 없는 모델을 선택하세요.')
     return url
   })
-  const { scene } = await new GLTFLoader(manager).parseAsync(bytes.buffer, '')
+  const { scene } = await new GLTFLoader(manager).parseAsync(buffer, '')
   const bounds = new T.Box3().setFromObject(scene),
     size = bounds.getSize(new T.Vector3())
   if (!Number.isFinite(size.length()) || Math.min(...size.toArray()) <= 0)

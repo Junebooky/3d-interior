@@ -68,6 +68,56 @@ export async function push(user: string, project: Project, revision: number) {
   if (error && error.code !== '23505') throw error
   return data?.revision as number | undefined
 }
+const INLINE_GLB_THRESHOLD = 256_000
+export async function offloadLargeModels(userId: string, project: Project): Promise<Project> {
+  const hasLarge = project.layouts.some((l) =>
+    l.items.some((f) => f.model?.startsWith('data:application/octet-stream;base64,') && f.model.length > INLINE_GLB_THRESHOLD),
+  )
+  if (!hasLarge) return project
+  let changed = false
+  const cache = new Map<string, string>()
+  const layouts = await Promise.all(
+    project.layouts.map(async (l) => {
+      let layoutChanged = false
+      const items = await Promise.all(
+        l.items.map(async (f) => {
+          if (!f.model?.startsWith('data:application/octet-stream;base64,') || f.model.length <= INLINE_GLB_THRESHOLD) {
+            return f
+          }
+          const cached = cache.get(f.model)
+          if (cached) {
+            layoutChanged = true
+            changed = true
+            return { ...f, model: cached }
+          }
+          try {
+            const bin = atob(f.model.split(',')[1] ?? '')
+            const bytes = new Uint8Array(bin.length)
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+            const digestBuf = await crypto.subtle.digest('SHA-256', bytes)
+            const sha = Array.from(new Uint8Array(digestBuf), (v) => v.toString(16).padStart(2, '0')).join('')
+            const objectPath = `${userId}/models/${sha}.glb`
+            const { error } = await cloud.storage.from(PUBLIC_VR_BUCKET).upload(objectPath, new Blob([bytes], { type: 'model/gltf-binary' }), {
+              upsert: true,
+              contentType: 'model/gltf-binary',
+              cacheControl: '31536000',
+            })
+            if (error) return f
+            const url = cloud.storage.from(PUBLIC_VR_BUCKET).getPublicUrl(objectPath).data.publicUrl
+            cache.set(f.model, url)
+            layoutChanged = true
+            changed = true
+            return { ...f, model: url }
+          } catch {
+            return f
+          }
+        }),
+      )
+      return layoutChanged ? { ...l, items } : l
+    }),
+  )
+  return changed ? { ...project, layouts } : project
+}
 export async function fetchProject(user: string, revision: number, history = false) {
   const { data, error } = await cloud
     .from(history ? 'project_history' : 'projects')

@@ -9,6 +9,7 @@ import {
   fetchPublicShowcase,
   fetchShowcaseOwnerStatus,
   fingerprint,
+  offloadLargeModels,
   push,
   setShowcaseEnabled,
   shouldUsePublicShowcase,
@@ -102,12 +103,18 @@ export function useStudioCloud({
       let savedHash = hash
       if (flow === 'push') {
         if (current.current !== local) return
-        const next = await push(owner, local, rev)
+        const prepared = await offloadLargeModels(owner, local)
+        if (!live() || current.current !== local) return
+        const next = await push(owner, prepared, rev)
         if (!live()) return
         if (!next) {
           setPhase('error')
           info('다른 기기에서 먼저 저장했어요. 다시 확인해 주세요.')
           return
+        }
+        if (prepared !== local) {
+          savedHash = await fingerprint(prepared)
+          applyLatest.current(prepared)
         }
         rev = next
       } else if (flow === 'pull') {

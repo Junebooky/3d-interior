@@ -189,7 +189,15 @@ export function create(kind: Kind): Item {
     brand: '',
     price: 0,
     url: '',
-    material: isDecor(kind) ? (kind === "entrySlider" || kind === "haloMirror" ? "금속" : kind === "oakScreen" ? "우드" : "혼합") :
+    material: isDecor(kind)
+      ? ['entrySlider', 'haloMirror', 'archMirror', 'phPendant', 'arcFloorLamp', 'wallSconce'].includes(kind)
+        ? '금속'
+        : ['oakScreen', 'woodRelief', 'rattanBench', 'islandStool', 'rattanCabinet', 'magazineRack', 'turntableStand'].includes(kind)
+          ? '우드'
+          : ['boucleChair', 'knitPouf'].includes(kind)
+            ? '패브릭'
+            : '혼합'
+      :
       isFridge(kind) ||
       [
         'washer',
@@ -322,6 +330,8 @@ export function initial(): Project {
     active: 0,
   })
 }
+export const CLOUD_MODEL_URL_RE =
+  /^https:\/\/rvaowhriekibxtcpyalu\.supabase\.co\/storage\/v1\/object\/public\/home-studio-public\/[0-9a-f-]{36}\/models\/[0-9a-f]{64}\.glb$/
 export function validUrl(value: string) {
   try {
     return value.length < 4096 && ['https:', 'http:'].includes(new URL(value).protocol)
@@ -455,7 +465,11 @@ export function parse(input: string): Project {
       )
       if(f.product!==undefined) check(!!f.product&&typeof f.product.id==='string'&&/^[\w-]{1,80}$/.test(f.product.id)&&Number.isSafeInteger(f.product.version)&&f.product.version>0&&validSources(f.product.sources))
       check(!f.image || /^data:image\/(jpeg|png|webp);base64,/.test(f.image))
-      check(!f.model || /^data:application\/octet-stream;base64,/.test(f.model))
+      check(
+        !f.model ||
+          /^data:application\/octet-stream;base64,/.test(f.model) ||
+          CLOUD_MODEL_URL_RE.test(f.model),
+      )
     }
     if (l.builtIns !== undefined) {
       check(l.builtIns !== null && typeof l.builtIns === 'object' && !Array.isArray(l.builtIns))
