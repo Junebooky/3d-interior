@@ -1,3 +1,4 @@
+import {frame,axes,type Face} from './focus.ts'
 import { isOutside } from './arrange.ts'
 import { lightingProfile } from './lighting.ts'
 import * as T from 'three'
@@ -46,6 +47,8 @@ import { ResidentSim } from './residents.ts'
 import type { MapPose } from './map-data.ts'
 export type ViewState = {
   house: House
+  focus?: string
+  face?: Face
   layout: Layout
   mode: Mode
   cut: number
@@ -141,14 +144,17 @@ export class View {
     this.request()
     return true
   }
+  private elevationZ=0
+  private roomPlanes:T.Plane[]=[]
+  private shown=(hit:T.Intersection)=>this.roomPlanes.every(p=>p.distanceToPoint(hit.point)>=-0.00001)
   private updateCut(now:number) {
     if(!this.cutMotion)return false
     const m=this.cutMotion,t=Math.min(1,(now-m.start)/260),ease=t*t*(3-2*t)
     this.visibleCut=m.from+(m.to-m.from)*ease
-    this.renderer.clippingPlanes=[new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]
+    this.renderer.clippingPlanes=[...this.roomPlanes,new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]
     if(t>=1) {
       this.cutMotion=undefined
-      if(!this.state.cut)this.renderer.clippingPlanes=[]
+      if(!this.state.cut)this.renderer.clippingPlanes=this.roomPlanes
       // Restore exact capped geometry at the end of the visual transition.
       this.sync(this.state,true)
     }
@@ -216,9 +222,11 @@ export class View {
   reset(room?: string) {
     this.roomMotion=undefined
     const { house: h } = this.state
-    const r = h.rooms.find((r) => r.id === room)
+    const r = h.rooms.find((r) => r.id === (this.state.focus || room))
+    this.elevationZ = h.config.height/2
     this.target = r ? { x: r.x, y: r.y } : { x: h.w / 2, y: h.d / 2 }
     this.scale = r ? Math.min(3.8, h.w / (Math.max(r.w, r.d) * 1.25)) : 1
+    if(this.state.focus)this.scale=1
     if (this.state.dimensionGroup) {
       const ends = h.dimensions
         .filter((d) => d.group === this.state.dimensionGroup)
@@ -276,6 +284,7 @@ export class View {
     if (
       !prev ||
       prev.mode !== mode ||
+      prev.focus !== next.focus || prev.face !== next.face ||
       prev.house.config !== h.config ||
       prev.house.widths !== h.widths ||
       prev.house.mirrored !== h.mirrored ||
@@ -283,7 +292,14 @@ export class View {
       prev.dimensionGroup !== next.dimensionGroup
     )
       this.reset()
-    const cutActive=mode==='3D'&&!next.lid
+    const room=h.rooms.find(r=>r.id===next.focus)
+    this.roomPlanes=[]
+    if(room){
+      const {x0,x1,y0,y1}=frame(room,next.face)
+      this.roomPlanes=[new T.Plane(new T.Vector3(1,0,0),-x0/1000),new T.Plane(new T.Vector3(-1,0,0),x1/1000),
+        new T.Plane(new T.Vector3(0,0,1),-y0/1000),new T.Plane(new T.Vector3(0,0,-1),y1/1000)]
+    }
+    const cutActive=mode==='3D'&&!next.lid&&next.face===undefined
     const desired=next.cut||h.config.height+100
     if(cutActive&&prev?.mode==='3D'&&!prev.lid&&prev.house.config===h.config&&prev.cut!==next.cut&&!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const from=this.cutMotion?this.visibleCut:(prev.cut||h.config.height+100)
@@ -294,7 +310,7 @@ export class View {
       this.visibleCut=desired
     }
     this.renderer.clippingPlanes=cutActive&&(next.cut>0||this.cutMotion)
-      ?[new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]:[]
+      ?[...this.roomPlanes,new T.Plane(new T.Vector3(0,-1,0),(this.visibleCut+2)/1000)]:this.roomPlanes
     if (
       !prev ||
       prev.mode !== mode ||
@@ -423,11 +439,15 @@ export class View {
     } else {
       const c = this.ortho,
         plan = mode === '2D',
-        az = plan ? 0 : this.az,
-        el = plan ? Math.PI / 2 - 0.00001 : this.el
+        room=h.rooms.find(r=>r.id===this.state.focus),
+        face=this.state.face,
+        az = face!==undefined ? -face*Math.PI/2 : plan ? 0 : this.az,
+        el = face!==undefined ? 0 : plan ? Math.PI / 2 - 0.00001 : this.el
       this.camera = c
       const edge = Math.min(100, this.width * 0.14)
-      const size =
+      const span = room ? face!==undefined ? (face%2?room.d:room.w) : plan?room.w:Math.hypot(room.w,room.d) : 0
+      const rise = room ? face!==undefined ? h.config.height : plan?room.d:span*Math.sin(el)+(this.state.cut||h.config.height)*Math.cos(el) : 0
+      const size = room ? Math.max(span/0.78, rise*ratio/0.58)/1000/this.scale :
         Math.max(
           ((h.w / 1000 + (plan ? 1.6 : 2.65)) * this.width) / (this.width - edge * 1.65),
           ((h.d / 1000 + (plan ? 1.48 : 3.35)) * ratio * this.height) /
@@ -437,7 +457,7 @@ export class View {
       c.right = size / 2
       c.top = size / (2 * ratio)
       c.bottom = -c.top
-      const mid = cameraPoint(this.target, plan ? 0 : 540)
+      const mid = cameraPoint(this.target, face!==undefined ? this.elevationZ : plan ? 0 : room ? (this.state.cut||h.config.height)/2 : 540)
       c.position
         .copy(mid)
         .add(
@@ -450,6 +470,8 @@ export class View {
       c.lookAt(mid)
       c.updateProjectionMatrix()
     }
+    const zoom = (mode==='walk'?this.walk.zoom:this.scale).toFixed(4)
+    if (this.host.dataset.zoom !== zoom) this.host.dataset.zoom = zoom
     this.camera.updateMatrixWorld()
   }
   move(dx: number, dy: number, pan: boolean) {
@@ -457,6 +479,10 @@ export class View {
     if (this.state.mode === 'walk') {
       this.yaw += dx * 0.005
       this.pitch = clamp(this.pitch - dy * 0.005, -1.35, 1.35)
+    } else if (this.state.face!==undefined) {
+      const n=axes[this.state.face], k=this.mmPerPixel()
+      this.target={x:this.target.x+dx*k*n.y,y:this.target.y-dx*k*n.x}
+      this.elevationZ+=dy*k
     } else if (pan) {
       const k = ((this.ortho.right - this.ortho.left) * 1000) / this.width
       const az = this.state.mode === '2D' ? 0 : this.az
@@ -467,6 +493,17 @@ export class View {
       this.el = clamp(this.el + dy * 0.005, 0.2, 1.55)
     }
     this.request()
+  }
+  pinch(mult:number, x:number, y:number, nextX:number, nextY:number) {
+    if (this.state.mode === 'walk') return this.zoom(mult)
+    const bounds = this.host.getBoundingClientRect()
+    const old = this.scale
+    this.orient()
+    this.zoom(mult)
+    // Keep the point under the two fingers stationary even at the zoom limits.
+    const ratio = old / this.scale
+    this.move((nextX-bounds.left-bounds.width/2)*ratio-(x-bounds.left-bounds.width/2),
+              (nextY-bounds.top-bounds.height/2)*ratio-(y-bounds.top-bounds.height/2), true)
   }
   zoom(mult: number) {
     this.roomMotion=undefined
@@ -715,6 +752,7 @@ export class View {
     this.request()
   }
   screenRight(): Point {
+    if(this.state.face!==undefined){const n=axes[this.state.face];return {x:-n.y,y:n.x}}
     const az = this.state?.mode === '2D' ? 0 : this.az
     const v = offset({ x: 0, y: 0 }, (-az * 180) / Math.PI, 1, 0)
     return Math.abs(v.x) >= Math.abs(v.y) ? { x: Math.sign(v.x) || 1, y: 0 } : { x: 0, y: Math.sign(v.y) || 1 }
@@ -728,7 +766,14 @@ export class View {
     )
     return ray
   }
+  mmPerPixel(){ return (this.ortho.right-this.ortho.left)*1000/this.width }
   ground(x: number, y: number) {
+    if(this.state.face!==undefined){
+      const n=axes[this.state.face]
+      const ray=this.ray(x,y).ray
+      const r=this.state.house.rooms.find(r=>r.id===this.state.focus)!
+      return {x:n.x?r.x+n.x*r.w/2:ray.origin.x*1000,y:n.y?r.y+n.y*r.d/2:ray.origin.z*1000}
+    }
     const p = this.ray(x, y).ray.intersectPlane(flat, new T.Vector3())
     return { x: Math.round((p?.x ?? 0) * 1000), y: Math.round((p?.z ?? 0) * 1000) }
   }
@@ -761,20 +806,20 @@ export class View {
     return q
   }
   part(x: number, y: number) {
-    return this.ray(x, y).intersectObjects([...this.house.children, ...this.doorsGroup.children])[0]?.object
+    return this.ray(x, y).intersectObjects([...this.house.children, ...this.doorsGroup.children]).find(this.shown)?.object
       .userData.part as Part | undefined
   }
   pickInteractive(x: number, y: number): { kind: 'bayCover' } | { kind: 'door'; id: string } | null {
     const ray = this.ray(x, y)
     const hits = ray.intersectObjects([...this.bayCoverGroup.children, ...this.doorsGroup.children], true)
-    const nearestInteractive = hits[0]
+    const nearestInteractive = hits.find(this.shown)
     if (nearestInteractive) {
       let bestFurn = Infinity
       for (const { group } of this.models.values()) {
         if (!group.visible) continue
         const fh = ray
           .intersectObject(group)
-          .find((o) => !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
+          .find((o) => this.shown(o) && !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
         if (fh && fh.distance < bestFurn) bestFurn = fh.distance
       }
       if (nearestInteractive.distance <= bestFurn + 0.005) {
@@ -786,6 +831,7 @@ export class View {
     }
     if (this.state.mode === '2D') {
       const foot = this.ground(x, y)
+      if (!this.roomPlanes.every(p=>p.distanceToPoint(cameraPoint(foot))>=0))return null
       for (const d of this.state.house.doors) {
         const angle = this.doorAngle(d.id, d)
         const mid = offset(d, angle, d.r / 2, 0)
@@ -799,8 +845,9 @@ export class View {
   pickBuiltIn(x: number, y: number) {
     const hit = this.part(x, y)
     if (hit?.owner) return hit.owner
-    if (!hit || hit.role === 'floor') {
+    if (this.state.face===undefined && (!hit || hit.role === 'floor')) {
       const foot = this.ground(x, y)
+      if(!this.roomPlanes.every(p=>p.distanceToPoint(cameraPoint(foot))>=0))return ''
       const match = this.state.house.builtIns.find((b) => !b.hidden && inside(foot, b))
       if (match) return match.id
     }
@@ -814,13 +861,13 @@ export class View {
       if (!group.visible) continue
       const hit = ray
         .intersectObject(group)
-        .find((o) => !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
+        .find((o) => this.shown(o) && !(o.object instanceof T.Mesh && o.object.geometry.type === 'PlaneGeometry'))
       if (hit && hit.distance < best) {
         best = hit.distance
         id = key
       }
     }
-    if (!id) {
+    if (!id && this.state.face===undefined) {
       const foot = this.ground(x, y)
       const match = this.state.layout.items.filter((f) => !this.state.hidden?.includes(f.id) && inside(foot, f)).sort((a, b) => b.h - a.h)[0]
       if (match) return match.id
@@ -1003,6 +1050,17 @@ export class View {
     ctx.setTransform(2, 0, 0, 2, 0, 0)
     ctx.clearRect(0, 0, this.width, this.height)
     if (mode === 'walk') return
+    if(this.state.face!==undefined){
+      const f=layout.items.find(i=>i.id===selected)
+      if(f){
+        const xs=corners(f).map(p=>this.project(p).x)
+        const y=this.project(f,itemZ(f)+f.h).y
+        ctx.strokeStyle='#2365ef'
+        ctx.lineWidth=1.5
+        ctx.strokeRect(Math.min(...xs),y,Math.max(...xs)-Math.min(...xs),f.h/this.mmPerPixel())
+      }
+      return
+    }
     const ink = '#324256',
       blue = '#2365ef',
       red = '#d74134'
@@ -1074,6 +1132,7 @@ export class View {
     }
     const collisionItems=new Set<string>()
     for (const door of house.doors) {
+      if(this.state.focus && !this.roomPlanes.every(p=>p.distanceToPoint(cameraPoint(door))>=-0.01))continue
       const hits=this.doorCollisionItems(door.id)
       const hit=hits.length>0
       if (mode === '2D' || selected || selectedBuiltIn || hit || this.activeDoor === door.id)
@@ -1113,7 +1172,7 @@ export class View {
         dims(d.p, d.q, d.mm.toLocaleString('ko-KR'), blue)
       return
     }
-    if (mode === '2D') {
+    if (mode === '2D' && !this.state.focus) {
       const c = house.config,
         y = house.d + 300
       let x = house.mirrored ? house.w : 0
@@ -1232,7 +1291,7 @@ export class View {
       if (end) tag(end, guide.label, color, 'white')
       return
     }
-    if (labels && !this.state.measuring && this.width > 520) {
+    if (!this.state.focus && labels && !this.state.measuring && this.width > 520) {
       for (const r of house.rooms) {
         if (
           ['hall', 'niche', 'storage', 'pantry', 'utilityNorth', 'closet', 'dress', 'balcony'].includes(

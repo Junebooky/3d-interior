@@ -1,3 +1,6 @@
+import {axes as normals,faces,wallSlide,type Face} from './focus.ts'
+import {roomList} from './map-data.ts'
+import {bathBounds} from './finishes.ts'
 import { align, clearance, isOutside, members, stageOutside, transform } from './arrange.ts'
 import { Lock, LockOpen, EyeOff, FlipHorizontal2, Group } from 'lucide-react'
 import { LightingPanel } from './LightingPanel.tsx'
@@ -253,6 +256,22 @@ function App({ start, problem }: { start: Project; problem: string }) {
     () => build(config, project.doorWidths, project.mirrored, layout.builtIns),
     [config, project.doorWidths, project.mirrored, layout.builtIns],
   )
+  const [focus,setFocus]=useState('')
+  const [direction,setDirection]=useState<Face>()
+  const room=mode==='walk'?undefined:house.rooms.find(r=>r.id===focus)
+  const face=room&&mode==='3D'?direction:undefined
+  const bathroom=room?.id==='bath'||room?.id==='ensuite'
+  useEffect(()=>{
+    if(mode==='walk')setFocus('')
+    if(mode!=='3D')setDirection(undefined)
+  },[mode])
+  function focusOnly(id:string){
+    setFocus(id)
+    setDirection(undefined)
+    ceiling(false)
+    if(tool==='style' && bathroom && (id==='bath'||id==='ensuite'))return
+    choose()
+  }
   const decorJob = useDecorRender(project,house)
   const f = items.find((f) => f.id === selected)
   const [gapTag, setGapTag] = useState<{ x: number; y: number; side: number; mm: number }>()
@@ -300,12 +319,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
     house,
     mode,
     layout:proposed??layout,
-    cut,
-    lid,
+    focus:room?.id, face,
+    cut:face===undefined?cut:0,
+    lid:room?false:lid,
     labels,
     selected,
     selection:picked,
-    hidden:mode==='walk'?[]:hidden,
+    hidden:mode==='walk'?[]:room?[...hidden,...items.filter(i=>!inside(i,room)).map(i=>i.id)]:hidden,
     selectedBuiltIn,
     points,
     guide: tool==='styling' && mode==='2D' ? guide : undefined,
@@ -376,6 +396,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     paint('')
   }
   function open(t: Tool) {
+    if(['config','space','styling','files','layouts'].includes(t)) { setFocus('');setDirection(undefined) }
+    if(t==='style'&&bathroom){setFinishCategory('bath');setBathCategory('wall')}
     choose()
     if (t === tool) return
     if (mode === 'walk' && ['lib', 'meter'].includes(t)) setMode('3D')
@@ -424,14 +446,29 @@ function App({ start, problem }: { start: Project; problem: string }) {
     }
     let next = asset?instantiate(asset):create(k)
     if (project.mirrored) next = reflectItem(next, referenceHome.w)
-    if (p) next = align({ ...next, ...p },items,snapSize,house,stick)
+    if(room && face!==undefined){
+      const n=normals[face]
+      const {x0,x1,y0,y1}=bathBounds(house,room)
+      const margin=next.d/2+15
+      if(next.w>(n.x?y1-y0:x1-x0)||next.d+30>(n.x?x1-x0:y1-y0)||next.h>config.height){
+        toast('이 벽면에 가구가 들어가지 않아요. 다른 벽을 선택하세요.')
+        return
+      }
+      const within=(v:number,a:number,b:number)=>Math.round(Math.max(a+next.w/2,Math.min(b-next.w/2,v)))
+      next={...next,a:face*90,
+        x:n.x?Math.round(n.x>0?x1-margin:x0+margin):within(p?.x??room.x,x0,x1),
+        y:n.y?Math.round(n.y>0?y1-margin:y0+margin):within(p?.y??room.y,y0,y1)}
+    } else if(room){
+      const point=p&&inside(p,room)?p:room
+      next={...next,x:Math.round(point.x),y:Math.round(point.y)}
+    } else if (p) next = align({ ...next, ...p },items,snapSize,house,stick)
     else next = stageOutside(next, items, house)
     const placed=revise({ items: [...items, next] })
     if(register&&asset)placed.assets=[asset,...(project.assets??[])]
     commit(placed)
     choose(next.id)
     ceiling(false)
-    if (!p && mode !== 'walk') {
+    if (!room && !p && mode !== 'walk') {
       requestAnimationFrame(() => view.current?.reveal(next))
       toast('도면 밖에 배치했어요. 클릭해서 집 안으로 옮기세요.')
     }
@@ -467,6 +504,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
   }
   function modeTo(m: Mode) {
     setMode(m)
+    setDirection(undefined)
     if (m !== 'walk') setVrMode(false)
     if (m === 'walk' || tool !== 'detail') choose()
     ceiling(false)
@@ -590,6 +628,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
           const n = e.altKey ? 1 : e.shiftKey ? 100 : 10
           const right = view.current?.screenRight() ?? { x: 1, y: 0 }
           const [dx,dy] = delta[k]
+          if(face!==undefined){
+            if(dy && batch.length===1 && f.kind!=='rug') shiftZ(f,-n*dy)
+            if(dx)edit(wallSlide(f,face,n*dx))
+            return
+          }
           edit({ x: f.x + n * (right.x*dx-right.y*dy), y: f.y + n * (right.y*dx+right.x*dy) })
         }
       } else if (activeBuiltIn) {
@@ -618,7 +661,21 @@ function App({ start, problem }: { start: Project; problem: string }) {
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
   })
+  const touches = useRef(new Map<number, Point>())
+  const pinching = useRef(false)
   function down(e: PE<HTMLDivElement>) {
+    if (e.pointerType === 'touch') {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touches.current.size > 1 || pinching.current) {
+        pinching.current = true
+        const pending = drag.current
+        drag.current = null
+        if (pending?.moved && (pending.item || pending.builtIn)) setProject(pending.base)
+        setIsPanning(false)
+        return
+      }
+    }
     const v = view.current
     if (!v || drag.current || !e.isPrimary) return
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -657,6 +714,21 @@ function App({ start, problem }: { start: Project; problem: string }) {
     }
   }
   function move(e: PE<HTMLDivElement>) {
+    const fingers = touches.current
+    if (fingers.has(e.pointerId)) {
+      const before = [...fingers.values()]
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (pinching.current) {
+        if (before.length === 2) {
+          const [a,b] = fingers.values()
+          const [c,d] = before
+          const from = distance(c,d), to = distance(a,b)
+          if (Math.min(from,to) >= 8)
+            view.current?.pinch(to/from, (c.x+d.x)/2, (c.y+d.y)/2, (a.x+b.x)/2, (a.y+b.y)/2)
+        }
+        return
+      }
+    }
     if (panKey && !e.metaKey && !e.ctrlKey) setPanKey(false)
     const g = drag.current,
       v = view.current
@@ -673,6 +745,15 @@ function App({ start, problem }: { start: Project; problem: string }) {
       const baseItems = g.base.layouts[g.base.active].items
       const moving = members(baseItems, g.item, picked.includes(g.item.id) ? picked : [])
       if (moving.some((i) => i.locked)) return
+      if(face!==undefined){
+        const step=snapSize||1
+        const mm=(px:number)=>Math.round(px*v.mmPerPixel()/step)*step
+        const patch:Partial<Item>=wallSlide(g.item,face,mm(p.x-g.start.x))
+        if(moving.length===1&&g.item.kind!=='rug') patch.z=Math.max(0,Math.min(config.height-g.item.h,itemZ(g.item)-mm(p.y-g.start.y)))
+        const moved=transform(baseItems,g.item,moving,patch)
+        if(moved)setProject(revise({items:moved},g.base))
+        return
+      }
       const next = align(
         { ...g.item, x: g.item.x + here.x - g.ground.x, y: g.item.y + here.y - g.ground.y },
         baseItems.filter((i) => !moving.includes(i)),
@@ -718,6 +799,13 @@ function App({ start, problem }: { start: Project; problem: string }) {
     g.prev = p
   }
   function up(e: PE<HTMLDivElement>) {
+    if (e.pointerType === 'touch') {
+      if (!touches.current.delete(e.pointerId)) return
+      if (pinching.current) {
+        if (!touches.current.size) pinching.current = false
+        return
+      }
+    }
     setIsPanning(false)
     setPanKey(e.metaKey || e.ctrlKey)
     const g = drag.current,
@@ -778,6 +866,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
         `${res.name} ${res.open ? '열림' : '닫힘'} · ${res.collisions.length ? res.collisions.join(', ') + ' — 문과 부딪혀요!' : '간섭 없음'}`,
       )
     } else if (!g.moved && !g.pan && tool === 'style') {
+      if(bathroom){setFinishCategory('bath');setBathCategory(v.part(e.clientX,e.clientY)?.role==='floor'?'floor':'wall');return}
       const part = v.part(e.clientX, e.clientY)
       if (part && (part.role === 'wall' || part.role === 'floor')) {
         paint(part.id)
@@ -852,7 +941,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             if (!vrMode) toggleVrMode(true)
             const v = view.current
             if (!v) return
-            v.sync({ ...info, mode: 'walk', cut: 0, lid: true })
+            v.sync({ ...info, focus:undefined,face:undefined,hidden:[],mode: "walk", cut: 0, lid: true })
             if(!(station?v.focusStation(id,station):v.focusRoom(id)))toast('이 공간으로 이동할 수 없어요.')
             if (headset) {
               const res = await v.enterVR()
@@ -892,7 +981,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           {sync.label || '저장 · 로그인'}
         </button>
       </header>
-      <div className="stage">
+      <div className={room ? "stage focused" : "stage"}>
         <div
           className={
             'viewport' +
@@ -1088,6 +1177,24 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           ))}
         </div>
+        {mode!=='walk' && !renderError && <div className="roomFocus glass" role="group" aria-label="방 집중 편집">
+          <select aria-label="집중할 공간" value={room?.id??''} onChange={e=>focusOnly(e.target.value)}>
+            <option value="">방 집중 보기</option>
+            {roomList(house).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+          {room && <>
+            <select aria-label="벽면 정면 보기" value={face??''} onChange={e=>{
+              if(tool!=='style')choose()
+              if(e.target.value==='')setDirection(undefined)
+              else {setMode('3D');setDirection(Number(e.target.value) as Face)}
+            }}>
+              <option value="">방 전체</option>
+              {faces.map((label,i)=><option key={label} value={i}>{label} 벽</option>)}
+            </select>
+            <button onClick={()=>{open('style');setTool('style');setFinishCategory(bathroom?'bath':'wallpaper')}}>{bathroom?'욕실 마감':'벽지'}</button>
+            <button aria-label="집중 보기 종료" onClick={()=>focusOnly('')}>×</button>
+          </>}
+        </div>}
         <div className="zooms glass">
           <button title="축소" onClick={() => actionView(1 / 1.2)}>
             <Minus />
@@ -1099,7 +1206,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           <i />
           <button
             title={mode === 'walk' ? '시점 초기화' : '전체 보기'}
-            onClick={() => view.current?.reset()}
+            onClick={() => room ? focusOnly('') : view.current?.reset()}
           >
             <Focus />
           </button>
@@ -1615,7 +1722,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       <button
                         type="button"
                         onClick={() => {
-                          if (mode === 'walk') view.current?.reset('bath')
+                          if(room)focusOnly('bath')
+                          else if (mode === 'walk') view.current?.reset('bath')
                           else {
                             pendingRoom.current = 'bath'
                             setMode('walk')
@@ -1627,7 +1735,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
                       <button
                         type="button"
                         onClick={() => {
-                          if (mode === 'walk') view.current?.reset('ensuite')
+                          if(room)focusOnly('ensuite')
+                          else if (mode === 'walk') view.current?.reset('ensuite')
                           else {
                             pendingRoom.current = 'ensuite'
                             setMode('walk')

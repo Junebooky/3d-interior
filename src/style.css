@@ -1270,3 +1270,34 @@ button.primary {
     white-space: nowrap;
   }
 }
+
+.roomFocus.glass {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 88px;
+  padding: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.roomFocus select, .roomFocus button {
+  border: 0;
+  background: transparent;
+  padding: 6px;
+  color: #324256;
+  cursor: pointer;
+  height: 32px;
+  font-size: inherit;
+  border-radius: 10px;
+}
+.roomFocus select:first-child { font-weight: 600; }
+.roomFocus select:hover, .roomFocus button:hover { background: #eef3fc; }
+.roomFocus button:last-child { width: 30px; font-size: 19px; }
+@media(max-width: 800px){
+  .roomFocus.glass { bottom: 124px; font-size: 11px; }
+  .roomFocus select { padding: 2px; max-width: 86px; }
+}
+@media (max-width: 760px) {
+  .with-panel .focused .roomFocus { top: 8px; bottom: auto; }
+  .with-panel .focused :is(.variants,.residentsPill,.snap,.modes) { display: none; }
+  .with-panel .focused .zooms { right: 3px; }
+}
