@@ -74,6 +74,7 @@ import {
   hasLiftTop,
   hasSpeakerAudio,
   hasWardrobeDoors,
+  isRug,
   itemZ,
   uid,
   parse,
@@ -1323,7 +1324,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 >
                   <ArrowRight />
                 </button>
-                {f.kind !== 'rug' && (
+                {!isRug(f.kind) && (
                   <>
                     <i />
                     <button

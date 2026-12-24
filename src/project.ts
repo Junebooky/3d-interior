@@ -54,6 +54,7 @@ export const catalog = [
   ...decorCatalog,
 ] as const
 export type Kind = (typeof catalog)[number][0]
+export const isRug = (kind: Kind) => kind === 'rug' || kind === 'layeredRug'
 export const isFridge = (kind: Kind) => kind === 'fridge' || kind === 'homeFridge'
 export const hasFridgeDoors = (kind: Kind) => kind === 'homeFridge' || kind === 'homeMiniFridge'
 export const hasWasherDoors = (kind: Kind) =>
@@ -190,11 +191,34 @@ export function create(kind: Kind): Item {
     price: 0,
     url: '',
     material: isDecor(kind)
-      ? ['entrySlider', 'haloMirror', 'archMirror', 'phPendant', 'arcFloorLamp', 'wallSconce'].includes(kind)
+      ? [
+          'entrySlider',
+          'haloMirror',
+          'archMirror',
+          'phPendant',
+          'arcFloorLamp',
+          'wallSconce',
+          'glassCoffeeTable',
+          'trolleyCart',
+          'wallClock',
+        ].includes(kind)
         ? '금속'
-        : ['oakScreen', 'woodRelief', 'rattanBench', 'islandStool', 'rattanCabinet', 'magazineRack', 'turntableStand'].includes(kind)
+        : [
+            'oakScreen',
+            'woodRelief',
+            'rattanBench',
+            'islandStool',
+            'rattanCabinet',
+            'magazineRack',
+            'turntableStand',
+            'wishboneChair',
+            'consoleDesk',
+            'openBookshelf',
+            'linearPendant',
+            'fireplaceConsole',
+          ].includes(kind)
           ? '우드'
-          : ['boucleChair', 'knitPouf'].includes(kind)
+          : ['boucleChair', 'knitPouf', 'chaiseSofa', 'velvetBench', 'layeredRug'].includes(kind)
             ? '패브릭'
             : '혼합'
       :

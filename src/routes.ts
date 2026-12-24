@@ -1,6 +1,6 @@
 import { corners, type House, type Point, type Rect, type Room } from './architecture.ts'
 import { inside, intersects, inspect } from './checks.ts'
-import { itemZ, type Item } from './project.ts'
+import { isRug, itemZ, type Item } from './project.ts'
 import { roomList } from './map-data.ts'
 
 export type Route = {
@@ -22,7 +22,7 @@ export function routes(house: House, items: Item[], width: number): Route[] {
   const occupied = new Uint8Array(length)
   const rooms = roomList(house)
   const entry = rooms.find((r) => r.id === 'entry')
-  const floor = items.filter((f) => f.kind !== 'rug' && itemZ(f) < 1800)
+  const floor = items.filter((f) => !isRug(f.kind) && itemZ(f) < 1800)
   function paint(r: Rect, grid: Uint8Array) {
     const pts = corners(r)
     const limits = (key: 'x' | 'y', max: number) => {

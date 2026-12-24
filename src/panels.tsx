@@ -56,6 +56,7 @@ import {
   hasWardrobeDoors,
   hasWasherDoors,
   isFridge,
+  isRug,
   itemZ,
   validUrl,
   type Item,
@@ -181,11 +182,15 @@ const furnitureCategories = ["화분·오브제","미술작품·거울","중문�
 type FurnitureCategory = (typeof furnitureCategories)[number]
 const categoryByKind: Record<Kind, FurnitureCategory> = {
   strelitzia:'화분·오브제', oliveTree:'화분·오브제', budVase:'화분·오브제', monstera:'화분·오브제', bonsaiPine:'화분·오브제',
-  archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울', archMirror:'미술작품·거울', woodRelief:'미술작품·거울',
+  rubberTree:'화분·오브제', hangingPlanter:'화분·오브제', ceramicVaseSet:'화분·오브제',
+  archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울', archMirror:'미술작품·거울', woodRelief:'미술작품·거울', wallClock:'미술작품·거울',
   entrySlider:'중문·파티션', oakScreen:'중문·파티션',
-  phPendant:'조명', mushroomLamp:'조명', arcFloorLamp:'조명', wallSconce:'조명',
+  phPendant:'조명', mushroomLamp:'조명', arcFloorLamp:'조명', wallSconce:'조명', linearPendant:'조명', pleatedLamp:'조명',
+  chaiseSofa:'소파',
   boucleChair:'테이블·의자', rattanBench:'테이블·의자', travertineTable:'테이블·의자', islandStool:'테이블·의자', knitPouf:'테이블·의자',
-  rattanCabinet:'옷장·수납장', magazineRack:'옷장·수납장',
+  wishboneChair:'테이블·의자', velvetBench:'테이블·의자', roundDining:'테이블·의자', glassCoffeeTable:'테이블·의자', consoleDesk:'테이블·의자', trolleyCart:'테이블·의자',
+  rattanCabinet:'옷장·수납장', magazineRack:'옷장·수납장', openBookshelf:'옷장·수납장', fireplaceConsole:'옷장·수납장',
+  layeredRug:'커튼·러그',
   turntableStand:'TV·오디오',
   sofa: '소파',
   homeSofa: '소파',
@@ -236,14 +241,26 @@ export function Library({ add,assets,save,place }: { add: (k: Kind) => void;asse
     searchable(name + ' ' + categoryByKind[k] + (isDecor(k) ? ' 소품 인테리어 ' + ({
       strelitzia:'식물 플랜테리어', oliveTree:'식물 플랜테리어', budVase:'꽃병',
       monstera:'식물 플랜테리어 화초', bonsaiPine:'식물 플랜테리어 분재 소나무',
+      rubberTree:'식물 플랜테리어 고무나무 멜라니 도자기화분 화초',
+      hangingPlanter:'식물 플랜테리어 행잉화분 아이비 덩굴 공중식물',
+      ceramicVaseSet:'화병 도자기 오브제 트레이 꽃병세트',
       archPrint:'그림 아트 포스터', mistPrint:'그림 아트 포스터', haloMirror:'미러 벽거울',
       archMirror:'전신거울 스탠딩미러', woodRelief:'그림 아트 우드액자',
+      wallClock:'벽시계 시계 브라스 월클락',
       entrySlider:'현관 유리문 슬라이딩', oakScreen:'가벽 칸막이',
       phPendant:'천장등 식탁등 펜던트등', mushroomLamp:'단스탠드 무드등 협탁조명',
       arcFloorLamp:'장스탠드 플로어스탠드 거실조명', wallSconce:'벽등 브라켓 무드조명',
+      linearPendant:'식탁등 라인조명 바펜던트 천장조명', pleatedLamp:'단스탠드 플리츠램프 세라믹스탠드 무드등',
+      chaiseSofa:'데이베드 카우치 모듈소파 라운지소파 패브릭소파',
       boucleChair:'1인용소파 라운지체어 안락의자', rattanBench:'벤치 라탄 긴의자',
       travertineTable:'사이드테이블 협탁 보조테이블 대리석', islandStool:'바체어 바스툴 홈바의자',
       knitPouf:'스툴 오토만 발받침 좌식', rattanCabinet:'수납장 거실장 라탄장 협탁',
+      wishboneChair:'식탁의자 원목의자 위시본체어 카페의자', velvetBench:'수납벤치 벨벳스툴 현관벤치 침대벤치',
+      roundDining:'원형식탁 카페테이블 세라믹식탁 티테이블', glassCoffeeTable:'유리테이블 모듈테이블 소파테이블 크롬테이블',
+      consoleDesk:'콘솔테이블 화장대 복도콘솔 슬림테이블', openBookshelf:'책장 북선반 오픈선반 장식선반',
+      trolleyCart:'트롤리 홈바카트 이동식선반 사이드카트',
+      layeredRug:'원형러그 오가닉러그 발매트 거실러그 카페트',
+      fireplaceConsole:'벽난로 맨틀피스 벽난로콘솔 불멍 장식장',
       magazineRack:'북선반 잡지꽂이 책꽂이', turntableStand:'LP장 레코드 턴테이블 오디오장'
     })[k] : '')).includes(searchable(needle)),
   )
@@ -623,7 +640,7 @@ export function Detail({
         -30000,
         30000,
       )}
-      {f.kind !== 'rug' && (() => {
+      {!isRug(f.kind) && (() => {
         const z = itemZ(f)
         const maxZ = Math.max(0, house.config.height - f.h)
         const supportZ = supportHeight(f, items, house)

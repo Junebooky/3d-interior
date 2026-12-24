@@ -1306,7 +1306,7 @@ for i, f in enumerate(items):
     if f.get('flipped'):
         group.scale.x *= -1
     group.rotation_euler.z = -math.radians(f['a'])
-    group.location = (f['x'] / 1000.0, -f['y'] / 1000.0, 0.002 if f['kind'] == 'rug' else 0.015 + f.get('z', 0) / 1000.0)
+    group.location = (f['x'] / 1000.0, -f['y'] / 1000.0, 0.002 if f['kind'] in ('rug', 'layeredRug') else 0.015 + f.get('z', 0) / 1000.0)
     group['studio_item_id'] = f['id']
     audit.append(
         {
@@ -1332,7 +1332,7 @@ if len(expected) != len(items) or seen != expected:
     )
 reports = []
 for f in items:
-    base = Vector((f['x'] / 1000.0, -f['y'] / 1000.0, 0.002 if f['kind'] == 'rug' else 0.015 + f.get('z', 0) / 1000.0))
+    base = Vector((f['x'] / 1000.0, -f['y'] / 1000.0, 0.002 if f['kind'] in ('rug', 'layeredRug') else 0.015 + f.get('z', 0) / 1000.0))
     a = math.radians(f['a'])
     co, si = math.cos(a), math.sin(a)
     points = []

@@ -38,9 +38,9 @@ test('decor placement queues isolated 4K renders for every angle in the room and
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
   await button('2D 평면').click()
   await button('가구').click()
-  await expect(page.locator('.decor-catalog button')).toHaveCount(24)
+  await expect(page.locator('.decor-catalog button')).toHaveCount(40)
   await page.getByRole('searchbox', { name: '가구 검색' }).fill('식물')
-  await expect(page.locator('.decor-catalog button')).toHaveCount(4)
+  await expect(page.locator('.decor-catalog button')).toHaveCount(6)
   await page.locator('.decor-catalog button').filter({ hasText: '극락조' }).click()
   // Staged outside first -> drag/move into living room center so all living/open-plan angles render.
   const cx = page.getByLabel('중심 X', { exact: true })

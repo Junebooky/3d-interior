@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowUp, ArrowLeft, ArrowRight, ArrowDown, X } from 'lucide-react'
 import { build, corners, type Point } from './architecture.ts'
 import { canPlaceEye, stationRoom, zoneNames, type TourCamera } from './tour-data.ts'
-import type { Project } from './project.ts'
+import { isRug, type Project } from './project.ts'
 
 export function TourPosition({
   project,
@@ -63,7 +63,7 @@ export function TourPosition({
           height={room.d}
           fill="#f8f5ee"
         />
-        {[...house.solid, ...layout.items.filter((f) => f.kind !== 'rug')].map((v, i) => (
+        {[...house.solid, ...layout.items.filter((f) => !isRug(f.kind))].map((v, i) => (
           <polygon
             key={i}
             points={corners(v)

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import * as T from 'three'
 import { build } from '../src/architecture.ts'
-import { initial, parse, itemZ, defaultBath } from '../src/project.ts'
+import { initial, parse, isRug, itemZ, defaultBath } from '../src/project.ts'
 import { furniture } from '../src/geometry.ts'
 import { shot, revision, zones, tourStations, isStation } from '../src/tour-data.ts'
 const arg = process.argv[2]
@@ -51,7 +51,7 @@ save(
       return f
     }
     const root = furniture(f, { renderDetail: true })
-    root.position.set(f.x / 1000, f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)
+    root.position.set(f.x / 1000, isRug(f.kind) ? 0.002 : 0.015 + itemZ(f) / 1000, f.y / 1000)
     if (f.flipped) root.scale.x *= -1
     root.rotation.y = (-f.a * Math.PI) / 180
     root.updateMatrixWorld(true)

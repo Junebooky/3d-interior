@@ -27,7 +27,7 @@ test('isUntouchedInitial ignores generated UUIDs and detects user layout edits',
   edited.layouts[0].items.push(create('homeSofa'))
   assert.equal(isUntouchedInitial(edited), false)
 })
-test('all 24 decor 3D assets and Supabase Storage GLB URLs round-trip cleanly while untrusted model URLs fail', async () => {
+test('all 40 decor 3D assets and Supabase Storage GLB URLs round-trip cleanly while untrusted model URLs fail', async () => {
   const p = initial()
   for (const [kind] of decorCatalog) p.layouts[0].items.push(create(kind))
   const validCloudGlb =

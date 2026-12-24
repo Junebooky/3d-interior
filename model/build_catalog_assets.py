@@ -704,6 +704,486 @@ def build_turntableStand():
     add_bevel_box(col, 'dustcover', (0.456, 0.356, 0.060), (0.0, 0.0, 0.710), cover, bevel=0.004)
 
 
+def add_torus(col, name: str, major_r: float, minor_r: float, center_xyz, mat, major_segs: int = 40, minor_segs: int = 16, rot_xyz=(0.0, 0.0, 0.0), scale_xyz=(1.0, 1.0, 1.0)):
+    bm = bmesh.new()
+    rings = []
+    for i in range(major_segs):
+        a = 2.0 * math.pi * i / major_segs
+        ca, sa = math.cos(a), math.sin(a)
+        ring = []
+        for j in range(minor_segs):
+            b = 2.0 * math.pi * j / minor_segs
+            r = major_r + minor_r * math.cos(b)
+            z = minor_r * math.sin(b)
+            ring.append(bm.verts.new((r * ca * scale_xyz[0], r * sa * scale_xyz[1], z * scale_xyz[2])))
+        rings.append(ring)
+    for i in range(major_segs):
+        ni = (i + 1) % major_segs
+        for j in range(minor_segs):
+            nj = (j + 1) % minor_segs
+            bm.faces.new((rings[i][j], rings[ni][j], rings[ni][nj], rings[i][nj]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = center_xyz
+    obj.rotation_euler = rot_xyz
+    link_obj(obj, col)
+    shade_smooth(obj)
+    return obj
+
+
+def build_rubberTree():
+    col = bpy.context.scene.collection
+    pot = make_mat('tint_china_rubber_pot', '#f5f3ee', rough=0.12, coat=0.88, coat_rough=0.06)
+    saucer = make_mat('tint_china_rubber_saucer', '#ebe8e1', rough=0.15, coat=0.82, coat_rough=0.08)
+    wood = make_mat('rubber_trunk', '#523c2c', rough=0.62)
+    petiole_m = make_mat('rubber_petiole', '#6c493a', rough=0.45)
+    sheath_m = make_mat('rubber_sheath', '#a84439', rough=0.28, coat=0.35)
+    leaves = [
+        make_mat('rubber_leaf_0', '#183b23', rough=0.20, coat=0.52, coat_rough=0.14),
+        make_mat('rubber_leaf_1', '#224b2f', rough=0.22, coat=0.48, coat_rough=0.15),
+        make_mat('rubber_leaf_2', '#14311d', rough=0.19, coat=0.55, coat_rough=0.13),
+        make_mat('rubber_leaf_3', '#2b5737', rough=0.23, coat=0.44, coat_rough=0.16),
+    ]
+    add_lathe(
+        col,
+        'saucer',
+        [(0.001, 0.0), (0.176, 0.0), (0.192, 0.014), (0.192, 0.026), (0.178, 0.026), (0.168, 0.010)],
+        saucer,
+        segs=52,
+    )
+    add_lathe(
+        col,
+        'pot',
+        [(0.001, 0.010), (0.152, 0.010), (0.162, 0.060), (0.186, 0.280), (0.190, 0.372), (0.196, 0.385), (0.194, 0.396), (0.176, 0.396), (0.172, 0.340)],
+        pot,
+        segs=56,
+    )
+    add_soil_and_pebbles(col, 0.345, 0.172)
+    stems = [
+        [(0.0, 0.0, 0.34), (-0.02, 0.015, 0.68), (0.025, -0.01, 1.04), (0.01, 0.0, 1.36)],
+        [(0.01, 0.0, 0.44), (0.055, 0.04, 0.68), (0.10, 0.065, 0.88), (0.13, 0.08, 1.02)],
+        [(-0.01, 0.0, 0.52), (-0.06, -0.03, 0.76), (-0.10, -0.055, 0.96), (-0.12, -0.07, 1.10)],
+    ]
+    for si, pts in enumerate(stems):
+        add_tube(col, f'stem_{si}', pts, 0.020 if si == 0 else 0.014, 0.008, wood, segs=12)
+        tx, ty, tz = pts[-1]
+        add_cylinder(col, f'sheath_{si}', 0.010, 0.0015, 0.085, (tx, ty, tz + 0.042), sheath_m, segs=14)
+    for i in range(18):
+        si = i % 3
+        pts = [Vector(p) for p in stems[si]]
+        u = 0.24 + 0.72 * ((i // 3) / 5.0)
+        seg_f = min(len(pts) - 1.001, u * (len(pts) - 1))
+        k0 = int(seg_f)
+        frac = seg_f - k0
+        node = pts[k0].lerp(pts[k0 + 1], frac)
+        ang = i * 2.39996 + si * 0.7
+        pet_dir = Vector((math.cos(ang), math.sin(ang), 0.34)).normalized()
+        pet_end = node + pet_dir * 0.055
+        add_tube(col, f'pet_{i}', [node, pet_end], 0.005, 0.0035, petiole_m, segs=8)
+        add_leaf_blade(
+            col,
+            f'rubber_leaf_{i}',
+            pet_end,
+            ang,
+            0.21 - 0.035 * u,
+            0.092 - 0.012 * u,
+            0.10 + 0.32 * u,
+            i,
+            leaves[i % 4],
+            rows=16,
+            cols=8,
+        )
+
+
+def build_hangingPlanter():
+    col = bpy.context.scene.collection
+    bowl = make_mat('tint_china_hang_pot', '#ece6dc', rough=0.26, coat=0.45)
+    brass = make_mat('hang_brass', '#b8945d', rough=0.24, metal=0.86)
+    cord = make_mat('hang_cord', '#c9bba3', rough=0.82, sheen=0.3)
+    vine_m = make_mat('hang_vine', '#43693a', rough=0.48)
+    leaves = [
+        make_mat('hang_leaf_0', '#2d5a34', rough=0.34, coat=0.18),
+        make_mat('hang_leaf_1', '#457642', rough=0.36, coat=0.15),
+    ]
+    add_torus(col, 'hook', 0.024, 0.0045, (0.0, 0.0, 0.655), brass, major_segs=28, minor_segs=12, rot_xyz=(math.pi * 0.5, 0.0, 0.0))
+    add_lathe(
+        col,
+        'bowl',
+        [(0.001, 0.20), (0.082, 0.205), (0.132, 0.26), (0.145, 0.335), (0.136, 0.345), (0.126, 0.31)],
+        bowl,
+        segs=48,
+    )
+    add_soil_and_pebbles(col, 0.315, 0.126)
+    for c in range(3):
+        a = c * 2.0 * math.pi / 3.0
+        add_tube(
+            col,
+            f'cord_{c}',
+            [(0.136 * math.cos(a), 0.136 * math.sin(a), 0.34), (0.012 * math.cos(a), 0.012 * math.sin(a), 0.635)],
+            0.0035,
+            0.003,
+            cord,
+            segs=8,
+        )
+    for i in range(10):
+        a = i * 0.628 + 0.2
+        ca, sa = math.cos(a), math.sin(a)
+        pts = [
+            (0.126 * ca, 0.126 * sa, 0.33),
+            (0.168 * ca, 0.168 * sa, 0.22 - (i % 3) * 0.03),
+            ((0.145 + (i % 2) * 0.025) * ca, (0.145 + (i % 2) * 0.025) * sa, 0.03 + (i % 4) * 0.035),
+        ]
+        add_tube(col, f'vine_{i}', pts, 0.0035, 0.002, vine_m, segs=8)
+        vpts = [Vector(p) for p in pts]
+        for j in range(4):
+            u = (j + 0.4) / 4.2
+            pt = vpts[0].lerp(vpts[1], u * 2.0) if u < 0.5 else vpts[1].lerp(vpts[2], (u - 0.5) * 2.0)
+            add_leaf_blade(col, f'ivy_{i}_{j}', pt, a + (0.45 if j % 2 else -0.45), 0.068, 0.032, -0.35, i + j, leaves[(i + j) % 2], rows=10, cols=6)
+
+
+def build_ceramicVaseSet():
+    col = bpy.context.scene.collection
+    donut_m = make_mat('tint_china_vaseset', '#ebe4d8', rough=0.26, coat=0.35)
+    tray_m = make_mat('vaseset_tray', '#d7cbb9', rough=0.46)
+    tall_m = make_mat('vaseset_tall', '#dfd5c5', rough=0.30, coat=0.25)
+    terra_m = make_mat('vaseset_terra', '#ba7557', rough=0.44)
+    stem_m = make_mat('vaseset_stem', '#9a7e5c', rough=0.62)
+    plume_m = make_mat('vaseset_plume', '#e7decb', rough=0.88, sheen=0.4)
+    tray = add_cylinder(col, 'tray', 0.12, 0.115, 0.018, (0.0, 0.0, 0.009), tray_m, segs=48, bevel_caps=0.004)
+    tray.scale = (1.55, 0.96, 1.0)
+    add_torus(col, 'donut', 0.058, 0.028, (-0.075, -0.01, 0.095), donut_m, major_segs=40, minor_segs=18, rot_xyz=(math.pi * 0.5, 0.0, 0.0), scale_xyz=(0.95, 1.18, 0.72))
+    add_cylinder(col, 'donut_neck', 0.022, 0.018, 0.042, (-0.075, -0.01, 0.175), donut_m, segs=24)
+    tall = add_lathe(
+        col,
+        'tall_vase',
+        [(0.001, 0.018), (0.042, 0.018), (0.054, 0.09), (0.048, 0.19), (0.026, 0.235), (0.028, 0.255), (0.021, 0.255)],
+        tall_m,
+        segs=44,
+    )
+    tall.location = (0.065, 0.02, 0.0)
+    for s in range(3):
+        tip = (0.065 + (s - 1) * 0.035, 0.02 - (s - 1) * 0.02, 0.33 - s * 0.012)
+        add_tube(col, f'stem_{s}', [(0.065, 0.02, 0.22), tip], 0.0024, 0.0016, stem_m, segs=8)
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=14, v_segments=10, radius=0.016)
+        bmesh.ops.scale(bm, vec=(0.65, 0.65, 1.7), verts=bm.verts)
+        mesh = bpy.data.meshes.new(f'plume_{s}')
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(plume_m)
+        po = bpy.data.objects.new(f'plume_{s}', mesh)
+        po.location = tip
+        link_obj(po, col)
+        shade_smooth(po)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=20, radius=0.044)
+    bmesh.ops.scale(bm, vec=(1.0, 1.0, 0.92), verts=bm.verts)
+    mesh = bpy.data.meshes.new('bud_sphere')
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(terra_m)
+    bo = bpy.data.objects.new('bud_sphere', mesh)
+    bo.location = (0.03, -0.045, 0.058)
+    link_obj(bo, col)
+    shade_smooth(bo)
+    add_cylinder(col, 'bud_neck', 0.016, 0.013, 0.024, (0.03, -0.045, 0.10), terra_m, segs=20)
+
+
+def build_chaiseSofa():
+    col = bpy.context.scene.collection
+    w, d = 1.68, 0.82
+    cloth = make_mat('tint_cloth_chaise', '#eae3d7', rough=0.88, sheen=0.45)
+    sub_cloth = make_mat('chaise_bolster', '#ddd4c4', rough=0.86, sheen=0.42)
+    oak = make_mat('chaise_oak', '#8c6745', rough=0.44)
+    for sx in (-0.66, 0.66):
+        for sy in (-0.28, 0.28):
+            add_cylinder(col, f'leg_{sx}_{sy}', 0.026, 0.032, 0.10, (sx, sy, 0.05), oak, segs=20)
+    add_bevel_box(col, 'plinth', (w - 0.04, d - 0.04, 0.10), (0.0, 0.0, 0.15), sub_cloth, bevel=0.018, segments=3)
+    add_sculpted_cushion(col, 'mattress', (w, d - 0.02, 0.21), (0.0, -0.01, 0.305), cloth, crown=0.022, piping_mat=sub_cloth)
+    add_sculpted_cushion(col, 'backrest', (w * 0.64, 0.20, 0.34), (-0.26, d * 0.5 - 0.11, 0.54), cloth, crown=0.018, piping_mat=sub_cloth)
+    bolster = add_cylinder(col, 'bolster', 0.085, 0.085, d * 0.68, (-w * 0.5 + 0.14, -0.02, 0.46), sub_cloth, segs=28, bevel_caps=0.02)
+    bolster.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    add_sculpted_cushion(col, 'pillow', (0.38, 0.24, 0.14), (0.32, 0.14, 0.46), sub_cloth, crown=0.016)
+
+
+def build_wishboneChair():
+    col = bpy.context.scene.collection
+    oak = make_mat('tint_oak_wishbone', '#c79c6d', rough=0.40, coat=0.12)
+    cord = make_mat('wishbone_cord', '#e3cfa9', rough=0.76, sheen=0.28)
+    for sx in (-0.21, 0.21):
+        fl = add_cylinder(col, f'fleg_{sx}', 0.012, 0.017, 0.43, (sx, -0.18, 0.215), oak, segs=18)
+        fl.rotation_euler = (0.0, sx * 0.07, 0.0)
+        rl = add_cylinder(col, f'rleg_{sx}', 0.013, 0.018, 0.72, (sx, 0.18, 0.36), oak, segs=18)
+        rl.rotation_euler = (0.05, 0.0, 0.0)
+    for sx in (-0.20, 0.20):
+        add_bevel_box(col, f'srail_{sx}', (0.020, 0.36, 0.020), (sx, 0.0, 0.18), oak, bevel=0.004)
+    for sy in (-0.17, 0.17):
+        add_bevel_box(col, f'frail_{sy}', (0.41, 0.020, 0.020), (0.0, sy, 0.22), oak, bevel=0.004)
+    add_sculpted_cushion(col, 'seat', (0.45, 0.41, 0.038), (0.0, -0.01, 0.435), cord, crown=0.008)
+    rail_pts = [
+        (-0.24, -0.08, 0.65),
+        (-0.25, 0.08, 0.71),
+        (0.0, 0.22, 0.745),
+        (0.25, 0.08, 0.71),
+        (0.24, -0.08, 0.65),
+    ]
+    add_tube(col, 'top_rail', rail_pts, 0.018, 0.018, oak, segs=14)
+    add_tube(col, 'y_stem', [(0.0, 0.19, 0.44), (0.0, 0.205, 0.60)], 0.014, 0.012, oak, segs=10)
+    add_tube(col, 'y_left', [(0.0, 0.205, 0.59), (-0.085, 0.21, 0.735)], 0.011, 0.010, oak, segs=10)
+    add_tube(col, 'y_right', [(0.0, 0.205, 0.59), (0.085, 0.21, 0.735)], 0.011, 0.010, oak, segs=10)
+
+
+def build_velvetBench():
+    col = bpy.context.scene.collection
+    w, d = 1.05, 0.42
+    velvet = make_mat('tint_cloth_velvetbench', '#c9b8a6', rough=0.80, sheen=0.65)
+    brass = make_mat('velvetbench_brass', '#b8945c', rough=0.25, metal=0.85)
+    add_bevel_box(col, 'plinth', (w - 0.14, d - 0.10, 0.07), (0.0, 0.0, 0.035), brass, bevel=0.012, segments=2)
+    add_bevel_box(col, 'core', (w - d, d, 0.34), (0.0, 0.0, 0.24), velvet, bevel=0.03, segments=3)
+    for sx in (-1.0, 1.0):
+        add_cylinder(col, f'end_{sx}', d * 0.5, d * 0.5, 0.34, (sx * (w * 0.5 - d * 0.5), 0.0, 0.24), velvet, segs=36, bevel_caps=0.025)
+    for i in range(6):
+        cx = -0.35 + i * 0.14
+        add_sculpted_cushion(col, f'tuft_{i}', (0.128, d - 0.04, 0.05), (cx, 0.0, 0.415), velvet, crown=0.012)
+
+
+def build_roundDining():
+    col = bpy.context.scene.collection
+    ceramic = make_mat('tint_china_rounddining', '#efebe4', rough=0.24, coat=0.35, coat_rough=0.14)
+    add_cylinder(col, 'base', 0.295, 0.28, 0.024, (0.0, 0.0, 0.012), ceramic, segs=56, bevel_caps=0.005)
+    add_lathe(
+        col,
+        'pedestal',
+        [(0.19, 0.024), (0.155, 0.18), (0.115, 0.48), (0.145, 0.69), (0.24, 0.708)],
+        ceramic,
+        segs=56,
+    )
+    add_cylinder(col, 'top', 0.512, 0.525, 0.032, (0.0, 0.0, 0.724), ceramic, segs=64, bevel_caps=0.008)
+
+
+def build_glassCoffeeTable():
+    col = bpy.context.scene.collection
+    w, d, h = 1.00, 0.56, 0.38
+    glass = make_mat('tint_painted_glasstable', '#dce6ea', rough=0.04, transmission=0.90, ior=1.51)
+    chrome = make_mat('glasstable_chrome', '#d6dde3', rough=0.14, metal=0.92)
+    walnut = make_mat('glasstable_shelf', '#8b6443', rough=0.42, coat=0.12)
+    book_m = make_mat('glasstable_book', '#e9e1d2', rough=0.58)
+    for sy in (-d * 0.45, d * 0.45):
+        pts = [
+            (-w * 0.47, sy, 0.016),
+            (-w * 0.47, sy, h - 0.02),
+            (w * 0.47, sy, h - 0.02),
+            (w * 0.47, sy, 0.016),
+        ]
+        add_tube(col, f'frame_{sy}', pts, 0.013, 0.013, chrome, segs=14)
+    for sx in (-w * 0.46, w * 0.46):
+        add_bevel_box(col, f'bot_bar_{sx}', (0.024, d * 0.90, 0.024), (sx, 0.0, 0.016), chrome, bevel=0.005)
+        add_bevel_box(col, f'mid_bar_{sx}', (0.022, d * 0.90, 0.022), (sx, 0.0, 0.14), chrome, bevel=0.005)
+    add_bevel_box(col, 'shelf', (w * 0.88, d * 0.86, 0.016), (0.0, 0.0, 0.148), walnut, bevel=0.004)
+    add_bevel_box(col, 'artbook', (0.26, 0.20, 0.028), (-0.14, -0.02, 0.172), book_m, bevel=0.003)
+    add_bevel_box(col, 'glass_top', (w, d, 0.014), (0.0, 0.0, h - 0.007), glass, bevel=0.003)
+
+
+def build_consoleDesk():
+    col = bpy.context.scene.collection
+    w, d, h = 1.10, 0.34, 0.78
+    oak = make_mat('tint_oak_console', '#b98b60', rough=0.42, coat=0.10)
+    brass = make_mat('console_brass', '#c29c61', rough=0.24, metal=0.86)
+    for sx in (-w * 0.45, w * 0.45):
+        for sy in (-d * 0.38, d * 0.38):
+            add_cylinder(col, f'leg_{sx}_{sy}', 0.014, 0.020, h - 0.03, (sx, sy, (h - 0.03) * 0.5), oak, segs=18)
+    add_bevel_box(col, 'lower_shelf', (w - 0.10, d - 0.07, 0.022), (0.0, 0.0, 0.18), oak, bevel=0.004)
+    add_bevel_box(col, 'apron', (w, d, 0.13), (0.0, 0.0, h - 0.075), oak, bevel=0.008, segments=2)
+    for sx in (-0.26, 0.26):
+        add_bevel_box(col, f'drawer_{sx}', (0.48, 0.010, 0.096), (sx, -d * 0.5 - 0.003, h - 0.078), oak, bevel=0.003)
+        knob = add_cylinder(col, f'knob_{sx}', 0.010, 0.010, 0.016, (sx, -d * 0.5 - 0.014, h - 0.078), brass, segs=18)
+        knob.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+
+
+def build_openBookshelf():
+    col = bpy.context.scene.collection
+    w, d, h = 0.92, 0.32, 1.54
+    oak = make_mat('tint_oak_bookshelf', '#be9268', rough=0.42, coat=0.10)
+    steel = make_mat('bookshelf_steel', '#2e3137', rough=0.36, metal=0.68)
+    bowl_m = make_mat('bookshelf_bowl', '#ece5d9', rough=0.28, coat=0.30)
+    for sx in (-w * 0.44, w * 0.44):
+        for sy in (-d * 0.40, d * 0.40):
+            add_bevel_box(col, f'post_{sx}_{sy}', (0.026, 0.026, h), (sx, sy, h * 0.5), steel, bevel=0.003)
+    for idx, sz in enumerate((0.14, 0.58, 1.02, 1.46)):
+        add_bevel_box(col, f'shelf_{idx}', (w, d, 0.030), (0.0, 0.0, sz), oak, bevel=0.005)
+    colors = ['#c26b4a', '#4a6765', '#dfd5c3', '#8c6142', '#334454', '#c9a15e']
+    for i in range(6):
+        bm_mat = make_mat(f'bs_book_{i}', colors[i], rough=0.55)
+        bh = 0.22 - (i % 2) * 0.025
+        add_bevel_box(col, f'b2_{i}', (0.028, 0.20, bh), (-0.30 + i * 0.036, 0.0, 0.595 + bh * 0.5), bm_mat, bevel=0.002)
+    for i in range(5):
+        bm_mat = make_mat(f'bs_book_{i+6}', colors[(i + 2) % 6], rough=0.55)
+        add_bevel_box(col, f'b3_{i}', (0.030, 0.19, 0.21), (0.12 + i * 0.038, -0.01, 1.14), bm_mat, bevel=0.002)
+    add_cylinder(col, 'bowl', 0.055, 0.085, 0.07, (-0.18, 0.0, 1.51), bowl_m, segs=32, bevel_caps=0.005)
+
+
+def build_trolleyCart():
+    col = bpy.context.scene.collection
+    w, d = 0.58, 0.40
+    tray_m = make_mat('tint_painted_trolley', '#e7e2d8', rough=0.32, coat=0.20)
+    chrome = make_mat('trolley_chrome', '#d6dde3', rough=0.14, metal=0.90)
+    wheel_m = make_mat('trolley_wheel', '#282b30', rough=0.52)
+    bottle_m = make_mat('trolley_bottle', '#355245', rough=0.14, coat=0.65)
+    cup_m = make_mat('trolley_cup', '#f5f1e9', rough=0.22, coat=0.45)
+    for sx in (-w * 0.42, w * 0.42):
+        for sy in (-d * 0.40, d * 0.40):
+            wh = add_cylinder(col, f'wh_{sx}_{sy}', 0.032, 0.032, 0.016, (sx, sy, 0.032), wheel_m, segs=24)
+            wh.rotation_euler = (0.0, math.pi * 0.5, 0.0)
+            add_cylinder(col, f'post_{sx}_{sy}', 0.010, 0.010, 0.62, (sx, sy, 0.36), chrome, segs=16)
+    for idx, sz in enumerate((0.20, 0.58)):
+        add_bevel_box(col, f'tray_{idx}', (w - 0.04, d - 0.03, 0.024), (0.0, 0.0, sz), tray_m, bevel=0.006)
+        add_torus(col, f'rail_{idx}', 0.22, 0.006, (0.0, 0.0, sz + 0.055), chrome, major_segs=36, minor_segs=10, scale_xyz=(1.22, 0.82, 1.0))
+    hbar = add_cylinder(col, 'handle', 0.010, 0.010, d - 0.04, (-w * 0.46, 0.0, 0.70), chrome, segs=16)
+    hbar.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    add_cylinder(col, 'bottle', 0.036, 0.034, 0.14, (-0.12, 0.04, 0.66), bottle_m, segs=24, bevel_caps=0.006)
+    add_cylinder(col, 'bottle_neck', 0.014, 0.012, 0.06, (-0.12, 0.04, 0.75), bottle_m, segs=18)
+    for cx in (0.06, 0.16):
+        add_cylinder(col, f'cup_{cx}', 0.022, 0.028, 0.065, (cx, -0.03, 0.625), cup_m, segs=24, bevel_caps=0.004)
+
+
+def build_linearPendant():
+    col = bpy.context.scene.collection
+    w = 1.10
+    bar_m = make_mat('tint_oak_linearpendant', '#c79d66', rough=0.38, metal=0.25)
+    canopy_m = make_mat('lp_canopy', '#2b2e34', rough=0.36, metal=0.55)
+    wire_m = make_mat('lp_wire', '#3a3d44', rough=0.40, metal=0.65)
+    led_m = make_mat('lp_led', '#fff7e5', rough=0.18, emission=3.8)
+    add_bevel_box(col, 'canopy', (0.32, 0.068, 0.026), (0.0, 0.0, 0.346), canopy_m, bevel=0.004)
+    for sx in (-0.36, 0.36):
+        add_cylinder(col, f'wire_{sx}', 0.0025, 0.0025, 0.31, (sx, 0.0, 0.19), wire_m, segs=10)
+    add_bevel_box(col, 'bar', (w, 0.056, 0.036), (0.0, 0.0, 0.032), bar_m, bevel=0.006)
+    add_bevel_box(col, 'diffuser', (w - 0.03, 0.042, 0.014), (0.0, 0.0, 0.009), led_m, bevel=0.004)
+
+
+def build_pleatedLamp():
+    col = bpy.context.scene.collection
+    shade_m = make_mat('tint_cloth_pleatedlamp', '#efe6d5', rough=0.74, sheen=0.32, emission=0.42)
+    jar_m = make_mat('pleated_jar', '#dfd6c8', rough=0.20, coat=0.55)
+    brass = make_mat('pleated_brass', '#b9955d', rough=0.24, metal=0.86)
+    bulb = make_mat('pleated_bulb', '#fff5dc', rough=0.18, emission=3.2)
+    add_lathe(
+        col,
+        'jar_base',
+        [(0.001, 0.0), (0.068, 0.0), (0.105, 0.08), (0.112, 0.17), (0.062, 0.24), (0.036, 0.265)],
+        jar_m,
+        segs=48,
+    )
+    add_cylinder(col, 'neck', 0.026, 0.022, 0.035, (0.0, 0.0, 0.28), brass, segs=24)
+    # Radially pleated conical shade
+    bm = bmesh.new()
+    n_pleats = 56
+    r_bot, r_top, z0, z1 = 0.17, 0.078, 0.285, 0.47
+    bot_ring, top_ring = [], []
+    for i in range(n_pleats):
+        a = 2.0 * math.pi * i / n_pleats
+        amp = 1.048 if i % 2 else 0.952
+        bot_ring.append(bm.verts.new((r_bot * amp * math.cos(a), r_bot * amp * math.sin(a), z0)))
+        top_ring.append(bm.verts.new((r_top * amp * math.cos(a), r_top * amp * math.sin(a), z1)))
+    for i in range(n_pleats):
+        ni = (i + 1) % n_pleats
+        bm.faces.new((bot_ring[i], bot_ring[ni], top_ring[ni], top_ring[i]))
+    bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=0.003)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new('pleated_shade')
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(shade_m)
+    so = bpy.data.objects.new('pleated_shade', mesh)
+    link_obj(so, col)
+    shade_smooth(so)
+    add_cylinder(col, 'bulb', 0.034, 0.034, 0.06, (0.0, 0.0, 0.34), bulb, segs=18)
+    add_cylinder(col, 'finial', 0.012, 0.010, 0.016, (0.0, 0.0, 0.474), brass, segs=18, bevel_caps=0.004)
+
+
+def build_wallClock():
+    col = bpy.context.scene.collection
+    r = 0.19
+    brass = make_mat('tint_painted_wallclock', '#c29d63', rough=0.24, metal=0.84)
+    dial = make_mat('clock_dial', '#f8f4ec', rough=0.52)
+    hand_m = make_mat('clock_hand', '#2a2d33', rough=0.38, metal=0.4)
+    case = add_cylinder(col, 'case', r, r, 0.032, (0.0, 0.0, r), brass, segs=56, bevel_caps=0.003)
+    case.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    face = add_cylinder(col, 'face', r - 0.014, r - 0.014, 0.004, (0.0, -0.017, r), dial, segs=56)
+    face.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+    add_torus(col, 'bezel', r - 0.008, 0.008, (0.0, -0.018, r), brass, major_segs=56, minor_segs=14, rot_xyz=(math.pi * 0.5, 0.0, 0.0))
+    for i in range(12):
+        a = i * math.pi / 6.0
+        add_bevel_box(
+            col,
+            f'tick_{i}',
+            (0.006, 0.004, 0.022),
+            (0.142 * math.sin(a), -0.020, r + 0.142 * math.cos(a)),
+            brass,
+            bevel=0.001,
+            rot_xyz=(0.0, a, 0.0),
+        )
+    add_bevel_box(col, 'hour_hand', (0.009, 0.004, 0.088), (-0.034, -0.023, r + 0.022), hand_m, bevel=0.001, rot_xyz=(0.0, -0.95, 0.0))
+    add_bevel_box(col, 'min_hand', (0.007, 0.004, 0.125), (0.042, -0.025, r + 0.038), hand_m, bevel=0.001, rot_xyz=(0.0, 0.82, 0.0))
+    cap = add_cylinder(col, 'cap', 0.012, 0.012, 0.006, (0.0, -0.026, r), brass, segs=20)
+    cap.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
+
+
+def build_layeredRug():
+    col = bpy.context.scene.collection
+    base_m = make_mat('tint_rug_layered', '#dfd7ca', rough=0.92, sheen=0.48)
+    top_m = make_mat('layered_rug_top', '#efe9de', rough=0.90, sheen=0.45)
+    for idx, (rx, ry, thick, z0, ox, oy, mat) in enumerate([
+        (0.68, 0.47, 0.009, 0.0, 0.0, 0.0, base_m),
+        (0.50, 0.34, 0.005, 0.009, 0.05, 0.02, top_m),
+    ]):
+        bm = bmesh.new()
+        pts = []
+        for i in range(56):
+            a = 2.0 * math.pi * i / 56
+            wob = 1.0 + 0.045 * math.sin(2.0 * a + 0.6) + 0.025 * math.cos(3.0 * a)
+            pts.append(bm.verts.new((ox + rx * wob * math.cos(a), oy + ry * wob * math.sin(a), z0)))
+        f = bm.faces.new(pts)
+        res = bmesh.ops.extrude_face_region(bm, geom=[f])
+        top_verts = [v for v in res['geom'] if isinstance(v, bmesh.types.BMVert)]
+        bmesh.ops.translate(bm, verts=top_verts, vec=(0.0, 0.0, thick))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        mesh = bpy.data.meshes.new(f'rug_pad_{idx}')
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.materials.append(mat)
+        obj = bpy.data.objects.new(f'rug_pad_{idx}', mesh)
+        link_obj(obj, col)
+        shade_smooth(obj)
+        add_uv_box(obj)
+
+
+def build_fireplaceConsole():
+    col = bpy.context.scene.collection
+    w, d, h = 1.20, 0.36, 0.88
+    plaster = make_mat('tint_painted_fireplace', '#f2ede4', rough=0.52, coat=0.06)
+    trim = make_mat('fireplace_trim', '#e6dfd3', rough=0.54)
+    hearth = make_mat('fireplace_box', '#26282d', rough=0.72)
+    bark = make_mat('fireplace_log', '#7b583b', rough=0.74)
+    ember = make_mat('fireplace_ember', '#ff9d47', rough=0.35, emission=3.4)
+    add_bevel_box(col, 'base', (w, d, 0.07), (0.0, 0.0, 0.035), plaster, bevel=0.006)
+    add_bevel_box(col, 'mantel_top', (w, d, 0.07), (0.0, 0.0, h - 0.035), plaster, bevel=0.008)
+    add_bevel_box(col, 'frieze', (w - 0.08, d - 0.04, 0.05), (0.0, 0.01, h - 0.095), plaster, bevel=0.005)
+    for sx in (-w * 0.36, w * 0.36):
+        add_bevel_box(col, f'pillar_{sx}', (0.24, d - 0.04, 0.74), (sx, 0.0, 0.44), plaster, bevel=0.006)
+        for fi, f_off in enumerate((-0.06, 0.0, 0.06)):
+            add_bevel_box(col, f'flute_{sx}_{fi}', (0.022, 0.016, 0.64), (sx + f_off, -d * 0.5 + 0.012, 0.44), trim, bevel=0.003)
+    add_bevel_box(col, 'lintel', (0.52, d - 0.04, 0.18), (0.0, 0.0, 0.72), plaster, bevel=0.006)
+    add_bevel_box(col, 'firebox', (0.54, d - 0.10, 0.56), (0.0, 0.04, 0.35), hearth, bevel=0.004)
+    for idx, (lx, ly, rot) in enumerate([(-0.08, -0.01, 0.18), (0.07, -0.02, -0.22), (0.0, 0.02, 0.05)]):
+        lg = add_cylinder(col, f'log_{idx}', 0.036, 0.034, 0.32, (lx, ly, 0.11), bark, segs=16, bevel_caps=0.005)
+        lg.rotation_euler = (0.0, math.pi * 0.5, rot)
+    add_bevel_box(col, 'embers', (0.28, 0.14, 0.03), (0.0, -0.01, 0.085), ember, bevel=0.008)
+
+
 # ==================== CATALOG FURNITURE ASSETS (16) ====================
 
 def build_sofa():
@@ -995,6 +1475,22 @@ CATALOG_BUILDERS = [
     ('rattanCabinet', build_rattanCabinet, (1380, 420, 780)),
     ('magazineRack', build_magazineRack, (440, 300, 480)),
     ('turntableStand', build_turntableStand, (640, 420, 740)),
+    ('rubberTree', build_rubberTree, (680, 640, 1480)),
+    ('hangingPlanter', build_hangingPlanter, (380, 380, 680)),
+    ('ceramicVaseSet', build_ceramicVaseSet, (380, 240, 340)),
+    ('chaiseSofa', build_chaiseSofa, (1680, 820, 720)),
+    ('wishboneChair', build_wishboneChair, (550, 530, 760)),
+    ('velvetBench', build_velvetBench, (1050, 420, 440)),
+    ('roundDining', build_roundDining, (1050, 1050, 740)),
+    ('glassCoffeeTable', build_glassCoffeeTable, (1000, 560, 380)),
+    ('consoleDesk', build_consoleDesk, (1100, 340, 780)),
+    ('openBookshelf', build_openBookshelf, (920, 320, 1540)),
+    ('trolleyCart', build_trolleyCart, (580, 400, 720)),
+    ('linearPendant', build_linearPendant, (1100, 120, 360)),
+    ('pleatedLamp', build_pleatedLamp, (340, 340, 480)),
+    ('wallClock', build_wallClock, (380, 42, 380)),
+    ('layeredRug', build_layeredRug, (1400, 980, 14)),
+    ('fireplaceConsole', build_fireplaceConsole, (1200, 360, 880)),
     # General catalog (16)
     ('sofa', build_sofa, (2800, 950, 850)),
     ('fridge', build_fridge, (910, 880, 1850)),

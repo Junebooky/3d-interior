@@ -41,7 +41,10 @@ test('decor fits the same metric bounds in the editor and offline export with ta
       })
       assert.ok(surfaces.length > 1 && surfaces.length < 50, kind)
       if (kind === 'entrySlider') assert.equal(surfaces.filter((v) => v === 'furniture-glass').length, 3)
-      if (kind === 'oliveTree' || kind === 'strelitzia') assert.ok(surfaces.includes('foliage'))
+      if (kind === 'glassCoffeeTable') assert.equal(surfaces.filter((v) => v === 'furniture-glass').length, 1)
+      if (kind === 'oliveTree' || kind === 'strelitzia' || kind === 'rubberTree' || kind === 'hangingPlanter')
+        assert.ok(surfaces.includes('foliage'))
+      if (kind === 'rubberTree') assert.ok(surfaces.includes('china'))
     }
   }
 })

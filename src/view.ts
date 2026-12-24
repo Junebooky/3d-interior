@@ -42,7 +42,7 @@ import {
   type DoorRig,
   type Mode,
 } from './geometry.ts'
-import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, itemZ, type Item, type Layout } from './project.ts'
+import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, isRug, itemZ, type Item, type Layout } from './project.ts'
 import { ResidentSim } from './residents.ts'
 import type { MapPose } from './map-data.ts'
 export type ViewState = {
@@ -409,7 +409,7 @@ export class View {
       m.group.scale.x = Math.abs(m.group.scale.x) * (f.flipped ? -1 : 1)
       m.group.position.set(
         f.x / 1000,
-        f.kind === 'rug' ? 0.002 : 0.015 + itemZ(f) / 1000,
+        isRug(f.kind) ? 0.002 : 0.015 + itemZ(f) / 1000,
         f.y / 1000,
       )
       m.group.rotation.y = -rad(f.a)
@@ -514,7 +514,7 @@ export class View {
   reveal(item: Item) {
     if (!this.state || this.state.mode === 'walk' || !this.width || !this.height) return
     this.roomMotion = undefined
-    const baseZ = item.kind === 'rug' ? 0 : itemZ(item)
+    const baseZ = isRug(item.kind) ? 0 : itemZ(item)
     const samplePts = [
       ...corners(item).map((p) => this.project(p, baseZ)),
       ...corners(item).map((p) => this.project(p, baseZ + item.h)),
@@ -915,7 +915,7 @@ export class View {
     const p = offset(s, angle, s.r / 2, 0)
     const leaf = rect(p.x, p.y, s.r - 12, 38, angle)
     return this.state.layout.items
-      .filter((f) => f.kind !== 'rug' && (sweep(f, s) || intersects(leaf, f)))
+      .filter((f) => !isRug(f.kind) && (sweep(f, s) || intersects(leaf, f)))
   }
   doorCollisions(id:string) {
     return this.doorCollisionItems(id).map(f=>f.name)

@@ -1,6 +1,6 @@
 import { corners, offset, type House, type Rect } from './architecture.ts'
 import { inspect, intersects, snap } from './checks.ts'
-import { itemZ, type Item } from './project.ts'
+import { isRug, itemZ, type Item } from './project.ts'
 
 export function isOutside(item: Rect, house: House) {
   return !house.rooms.some((r) => intersects(item, r))
@@ -94,7 +94,7 @@ export function align(f: Item, items: Item[], step: number, house: House, stick:
   const width = (i: Item, k: 'x' | 'y') => ((i.a % 180 === 0) === (k === 'x') ? i.w : i.d) / 2
   const near = items.filter(
     (i) =>
-      i.id !== f.id && i.a % 90 === 0 && itemZ(i) === itemZ(f) && i.kind !== 'rug' && f.kind !== 'rug',
+      i.id !== f.id && i.a % 90 === 0 && itemZ(i) === itemZ(f) && !isRug(i.kind) && !isRug(f.kind),
   )
   for (const k of ['x', 'y'] as const) {
     if (p[k] !== raw[k]) continue
