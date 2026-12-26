@@ -6,8 +6,15 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import type { BayCover, House, Part, Room, Swing } from './architecture.ts'
 import { rad } from './architecture.ts'
-import { createTilePBR, createWallpaperPBR, createWoodBumpMap } from './materials.ts'
-import { CLOUD_MODEL_URL_RE, defaultBath, hardwareColors, type Item, type Style } from './project.ts'
+import {
+  createContactShadowTexture,
+  createFurniturePBRMaterial,
+  createTilePBR,
+  createWallpaperPBR,
+  createWoodBumpMap,
+  type FurnitureSurface,
+} from './materials.ts'
+import { CLOUD_MODEL_URL_RE, defaultBath, hardwareColors, isRug, itemZ, type Item, type Style } from './project.ts'
 import palette from '../model/palette.json' with { type: 'json' }
 
 export function dispose(group: T.Object3D) {
@@ -17,7 +24,8 @@ export function dispose(group: T.Object3D) {
       all.add(o.geometry)
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         all.add(m)
-        for (const v of Object.values(m)) if (v instanceof T.Texture) all.add(v)
+        for (const v of Object.values(m))
+          if (v instanceof T.Texture && !v.userData?.shared) all.add(v)
       }
     }
   })
@@ -784,39 +792,100 @@ export function applyFridgeDoors(group: T.Object3D, t: number, maxAngleRad?: num
   }
 }
 export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
-  if(isDecor(f.kind)) return decorModel(f,!!options.renderDetail)
+  const attachShadow = (target: T.Group) => {
+    if (
+      f.kind === 'homeTv' ||
+      isRug(f.kind) ||
+      itemZ(f) > 0 ||
+      typeof document === 'undefined'
+    )
+      return target
+    const w = f.w / 1000,
+      d = f.d / 1000
+    const roundBase = [
+      'oliveTree',
+      'strelitzia',
+      'budVase',
+      'monstera',
+      'bonsaiPine',
+      'rubberTree',
+      'ceramicVaseSet',
+      'mushroomLamp',
+      'arcFloorLamp',
+      'pleatedLamp',
+      'boucleChair',
+      'travertineTable',
+      'islandStool',
+      'knitPouf',
+      'roundDining',
+      'lamp',
+      'homeFloorLamp',
+    ].includes(f.kind)
+    const map = createContactShadowTexture(roundBase)
+    if (!map) return target
+    const spread = roundBase ? 1.12 : 1.14
+    const shadow = new T.Mesh(
+      new T.PlaneGeometry(w * spread, d * spread),
+      new T.MeshBasicMaterial({
+        map,
+        opacity: roundBase ? 0.36 : 0.3,
+        transparent: true,
+        depthWrite: false,
+      }),
+    )
+    shadow.rotation.x = -Math.PI / 2
+    shadow.position.y = 0.001
+    target.add(shadow)
+    return target
+  }
+  if (isDecor(f.kind)) return attachShadow(decorModel(f, !!options.renderDetail))
   const root = new T.Group(),
     w = f.w / 1000,
     d = f.d / 1000,
     h = f.h / 1000,
     C = f.color
-  type MatOpts = { roughness?: number; metalness?: number; opacity?: number }
+  type MatOpts = {
+    roughness?: number
+    metalness?: number
+    opacity?: number
+    surface?: FurnitureSurface
+    clearcoat?: number
+    sheen?: number
+    doubleSided?: boolean
+  }
+  const baseSurface: FurnitureSurface = isRug(f.kind)
+    ? 'rug'
+    : f.material === '가죽'
+      ? 'leather'
+      : f.material === '패브릭'
+        ? 'cloth'
+        : f.material === '금속'
+          ? 'metal'
+          : f.material === '우드'
+            ? 'oak'
+            : 'painted'
   const mats = new Map<string, T.MeshStandardMaterial>()
   const mat = (color: string, opts?: MatOpts) => {
-    const key = color + JSON.stringify(opts ?? {})
+    const surface: FurnitureSurface =
+      opts?.surface ??
+      (opts?.opacity !== undefined && opts.opacity < 0.65
+        ? 'furniture-glass'
+        : opts?.metalness !== undefined && opts.metalness >= 0.42
+          ? 'metal'
+          : opts?.metalness !== undefined && opts.metalness <= 0.12 && baseSurface === 'metal'
+            ? 'painted'
+            : baseSurface)
+    const key = color + ':' + surface + ':' + JSON.stringify(opts ?? {})
     if (!mats.has(key)) {
-      const opacity = opts?.opacity
-      const transparent = opacity !== undefined && opacity < 1
-      const metalness =
-        opts?.metalness ?? (f.material === '금속' ? 0.32 : f.material === '가죽' ? 0.04 : 0)
       mats.set(
         key,
-        new T.MeshStandardMaterial({
-          color,
-          roughness:
-            opts?.roughness ??
-            (f.material === '패브릭'
-              ? 0.99
-              : f.material === '가죽'
-                ? 0.56
-                : f.material === '금속'
-                  ? 0.34
-                  : 0.62),
-          metalness,
-          envMapIntensity: metalness > 0.25 || transparent ? 0.85 : 0.16,
-          transparent,
-          opacity: opacity ?? 1,
-          depthWrite: !transparent,
+        createFurniturePBRMaterial(color, surface, {
+          roughness: opts?.roughness,
+          metalness: opts?.metalness,
+          opacity: opts?.opacity,
+          clearcoat: opts?.clearcoat,
+          sheen: opts?.sheen,
+          doubleSided: opts?.doubleSided,
         }),
       )
     }
@@ -840,8 +909,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       b = H * h,
       c = D * d
     const geo = round
-      ? new T.CylinderGeometry(0.5, 0.5, 1, options.renderDetail ? 48 : 24)
-      : new RoundedBoxGeometry(a, b, c, options.renderDetail ? 5 : 2, Math.min(radius, a / 2, b / 2, c / 2))
+      ? new T.CylinderGeometry(0.5, 0.5, 1, options.renderDetail ? 56 : 32)
+      : new RoundedBoxGeometry(a, b, c, options.renderDetail ? 6 : 3, Math.min(radius, a / 2, b / 2, c / 2))
     const mesh = new T.Mesh(geo, mat(color, matOpts))
     if (round) mesh.scale.set(a, b, c)
     mesh.position.set(x * w, (z + H / 2) * h, y * d)
@@ -862,6 +931,115 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
     round = false,
     matOpts?: MatOpts,
   ) => addTo(root, x, y, z, W, D, H, color, radius, round, matOpts)
+  const addTaperLeg = (
+    x: number,
+    y: number,
+    z: number,
+    H: number,
+    rTop: number,
+    rBot: number,
+    color: string,
+    tiltX = 0,
+    tiltZ = 0,
+    matOpts: MatOpts = { surface: 'oak', roughness: 0.46 },
+  ) => {
+    const geo = new T.CylinderGeometry(rTop, rBot, H * h, options.renderDetail ? 28 : 18)
+    const mesh = new T.Mesh(geo, mat(color, matOpts))
+    mesh.position.set(x * w, (z + H / 2) * h, y * d)
+    mesh.rotation.x = tiltX
+    mesh.rotation.z = tiltZ
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    root.add(mesh)
+    return mesh
+  }
+  const sculptedCushion = (
+    x: number,
+    y: number,
+    z: number,
+    W: number,
+    D: number,
+    H: number,
+    color: string,
+    radius: number,
+    seamPlane: 'seat' | 'back',
+    surf: FurnitureSurface,
+    withPiping = true,
+  ) => {
+    const sx = W * w,
+      sy = H * h,
+      sz = D * d
+    const bevel = Math.min(radius, sx / 2, sy / 2, sz / 2)
+    const segs = options.renderDetail ? 12 : 7
+    const detail = new RoundedBoxGeometry(sx, sy, sz, segs, bevel)
+    const pos = detail.attributes.position
+    const normals = detail.attributes.normal
+    for (let j = 0; j < pos.count; j++) {
+      const px = pos.getX(j),
+        py = pos.getY(j),
+        pz = pos.getZ(j)
+      const nx = normals.getX(j),
+        ny = normals.getY(j),
+        nz = normals.getZ(j)
+      const u = (2 * px) / Math.max(sx, 1e-5)
+      const v = seamPlane === 'seat' ? (2 * pz) / Math.max(sz, 1e-5) : (2 * py) / Math.max(sy, 1e-5)
+      const facing = seamPlane === 'seat' ? Math.max(0, ny) : Math.max(0, nz)
+      const edge = Math.max(0, 1 - u * u) * Math.max(0, 1 - v * v)
+      const crease =
+        Math.min(0.0028, bevel * 0.065) *
+        facing *
+        edge *
+        Math.pow(Math.sin(12 * u + 2 * Math.sin(5 * v)), 8) *
+        (0.35 + 0.65 * Math.pow(Math.abs(v), 2))
+      pos.setXYZ(j, px - crease * nx, py - crease * ny, pz - crease * nz)
+    }
+    pos.needsUpdate = true
+    detail.computeVertexNormals()
+    detail.computeBoundingBox()
+    detail.computeBoundingSphere()
+    const m = new T.Mesh(detail, mat(color, { surface: surf }))
+    m.position.set(x * w, (z + H / 2) * h, y * d)
+    m.userData.studioMaterial = surf
+    m.castShadow = true
+    m.receiveShadow = true
+    root.add(m)
+    if (withPiping) {
+      const A = sx / 2,
+        B = (seamPlane === 'seat' ? sz : sy) / 2
+      const thread = Math.min(0.0013, A * 0.03, B * 0.03)
+      const aa = A - thread * 0.9,
+        bb = B - thread * 0.9
+      const r = Math.max(thread, Math.min(bevel, aa, bb))
+      const points: T.Vector3[] = []
+      const arcSegs = options.renderDetail ? 12 : 7
+      for (let k = 0; k < 4; k++) {
+        const mid = (k * Math.PI) / 2 + Math.PI / 4
+        const cx = Math.sign(Math.cos(mid)) * (aa - r)
+        const cy = Math.sign(Math.sin(mid)) * (bb - r)
+        for (let j = 0; j <= arcSegs; j++) {
+          const ang = (k * Math.PI) / 2 + (j * Math.PI) / (2 * arcSegs)
+          const xx = cx + r * Math.cos(ang)
+          const yy = cy + r * Math.sin(ang)
+          points.push(seamPlane === 'seat' ? new T.Vector3(xx, 0, yy) : new T.Vector3(xx, yy, 0))
+        }
+      }
+      const piping = new T.Mesh(
+        new T.TubeGeometry(
+          new T.CatmullRomCurve3(points, true, 'centripetal'),
+          options.renderDetail ? 128 : 64,
+          thread,
+          options.renderDetail ? 8 : 6,
+          true,
+        ),
+        mat(shade(color, 0.86), { surface: surf, roughness: surf === 'leather' ? 0.54 : 0.88 }),
+      )
+      piping.userData.studioMaterial = surf
+      piping.castShadow = true
+      piping.receiveShadow = true
+      m.add(piping)
+    }
+    return m
+  }
   const addShape = (
     parent: T.Object3D,
     geo: T.BufferGeometry,
@@ -897,10 +1075,6 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
     light = shade(C, 1.15),
     legs = '#735641',
     steel = '#444a51'
-  const feet = (height: number, side = 0.055) => {
-    for (const i of [-1, 1])
-      for (const j of [-1, 1]) add(i * (0.46 - side / 2), j * 0.39, 0, side, 0.085, height, legs, 0.008)
-  }
   const gamingMonitor = (cx: number, cy: number, baseZ: number, mw: number, md: number, mh: number) => {
     const bezel = '#14171c',
       stand = '#1d2128',
@@ -964,34 +1138,97 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
     }
   }
   switch (f.kind) {
-    case 'sofa':
-      feet(0.15)
-      add(0, 0, 0.12, 0.98, 0.95, 0.24, dark, 0.05)
-      for (const i of [-1, 1]) add(0.456 * i, 0, 0.18, 0.088, 1, 0.56, C, 0.066)
+    case 'sofa': {
+      const oakOpt: MatOpts = { surface: 'oak', roughness: 0.44 }
+      const brassOpt: MatOpts = { surface: 'metal', roughness: 0.24, metalness: 0.84 }
+      for (const sx of [-0.43, 0.43])
+        for (const sy of [-0.38, 0.38]) {
+          addTaperLeg(sx, sy, 0.02, 0.13, 0.023, 0.015, '#8b6847', sy * 0.05, -sx * 0.04, oakOpt)
+          addTaperLeg(sx, sy, 0, 0.022, 0.0155, 0.014, '#c29d63', 0, 0, brassOpt)
+        }
+      add(0, 0, 0.125, 0.94, 0.9, 0.032, '#8b6847', 0.008, false, oakOpt)
+      add(0, -0.01, 0.15, 0.975, 0.94, 0.2, dark, 0.045, false, { surface: 'cloth' })
+      add(0, -0.425, 0.15, 0.975, 0.13, 0.72, dark, 0.048, false, { surface: 'cloth' })
+      for (const i of [-1, 1]) {
+        add(0.456 * i, 0.01, 0.16, 0.088, 0.96, 0.52, C, 0.052, false, { surface: 'cloth' })
+        sculptedCushion(0.448 * i, 0.02, 0.62, 0.098, 0.86, 0.095, light, 0.045, 'seat', 'cloth', false)
+      }
       for (const i of [-1, 0, 1]) {
-        add(0.272 * i, 0.115, 0.35, 0.269, 0.77, 0.205, light, 0.055)
-        add(0.272 * i, -0.345, 0.35, 0.27, 0.294, 0.65, C, 0.082)
+        sculptedCushion(0.272 * i, 0.105, 0.34, 0.268, 0.76, 0.205, light, 0.058, 'seat', 'cloth')
+        sculptedCushion(0.272 * i, -0.305, 0.44, 0.268, 0.25, 0.54, C, 0.072, 'back', 'cloth')
+      }
+      for (const s of [-1, 1]) {
+        const pillow = sculptedCushion(
+          s * 0.365,
+          -0.14,
+          0.51,
+          0.14,
+          0.26,
+          0.26,
+          s < 0 ? '#ebe4d7' : shade(C, 0.84),
+          0.06,
+          'back',
+          'cloth',
+          false,
+        )
+        pillow.rotation.y = -s * 0.38
+        pillow.rotation.z = s * 0.14
       }
       break
+    }
     case 'bed':
-    case 'homeBed':
-      add(0, 0, 0, 1, 1, 0.3, dark, 0.055)
-      add(0, -0.466, 0.18, 1, 0.068, 0.82, C, 0.035)
-      add(0, 0.032, 0.3, 0.982, 0.928, 0.21, '#fff9ef', 0.05)
-      add(0, 0.17, 0.51, 0.986, 0.655, 0.16, '#f6f1e8', 0.068)
-      add(0, 0.315, 0.66, 0.99, 0.2, 0.042, C)
-      for (const i of [-1, 1]) add(i * 0.229, -0.278, 0.51, 0.449, 0.234, 0.162, '#fffcf5', 0.064)
+    case 'homeBed': {
+      const oakOpt: MatOpts = { surface: 'oak', roughness: 0.46 }
+      const frameSurf: FurnitureSurface = f.kind === 'homeBed' ? 'cloth' : 'oak'
+      for (const sx of [-0.46, 0.46])
+        for (const sy of [-0.46, 0.46])
+          addTaperLeg(sx, sy, 0, 0.08, 0.024, 0.017, '#7a5a3e', 0, 0, oakOpt)
+      // Bed surround rails + recessed plinth
+      add(0, 0.015, 0.07, 1, 0.97, 0.23, dark, 0.032, false, { surface: frameSurf })
+      // Framed headboard with vertical upholstered channel panels
+      add(0, -0.466, 0.07, 1, 0.068, 0.93, dark, 0.028, false, { surface: frameSurf })
+      for (let i = 0; i < 4; i++) {
+        const cx = -0.345 + i * 0.23
+        sculptedCushion(cx, -0.432, 0.28, 0.218, 0.036, 0.66, C, 0.024, 'back', 'cloth', false)
+      }
+      // Quilted ivory mattress
+      sculptedCushion(0, 0.032, 0.29, 0.972, 0.916, 0.22, '#fbf7f0', 0.048, 'seat', 'cloth')
+      // Crisp white folded-back top sheet cuff
+      sculptedCushion(0, -0.14, 0.495, 0.982, 0.17, 0.075, '#ffffff', 0.034, 'seat', 'cloth', false)
+      // Plush draped duvet comforter
+      sculptedCushion(0, 0.185, 0.48, 0.988, 0.62, 0.185, '#f5efe6', 0.072, 'seat', 'cloth', false)
+      // Textured woven bed-runner throw across the foot
+      add(0, 0.315, 0.652, 0.994, 0.21, 0.032, C, 0.018, false, { surface: 'rug' })
+      // Two plump sleeping pillows + two decorative front accent cushions
+      for (const i of [-1, 1]) {
+        const sleepPillow = sculptedCushion(i * 0.235, -0.305, 0.51, 0.43, 0.21, 0.165, '#fffdf8', 0.068, 'seat', 'cloth', false)
+        sleepPillow.rotation.x = 0.22
+        const accentPillow = sculptedCushion(i * 0.21, -0.195, 0.525, 0.31, 0.13, 0.155, shade(C, 0.92), 0.052, 'back', 'cloth', false)
+        accentPillow.rotation.x = -0.18
+      }
       break
-    case 'fridge':
-      add(0, -0.052, 0, 1, 0.896, 1, dark, 0.028)
-      for (const x of [-1, 1])
-        for (const [z, H] of [
-          [0.01, 0.407],
-          [0.426, 0.57],
-        ])
-          add(0.251 * x, 0.448, z, 0.493, 0.104, H, z < 0.1 ? C : light, 0.022)
-      add(-0.12, 0.5, 0.73, 0.105, 0.001, 0.082, steel)
+    }
+    case 'fridge': {
+      const bodyOpt: MatOpts = { surface: 'metal', roughness: 0.36, metalness: 0.52 }
+      const panelOpt: MatOpts = { surface: 'painted', roughness: 0.18, metalness: 0.16, clearcoat: 0.72 }
+      const chromeOpt: MatOpts = { surface: 'metal', roughness: 0.22, metalness: 0.85 }
+      for (const sx of [-0.42, 0.42])
+        add(sx, 0.41, 0, 0.08, 0.08, 0.016, '#23262b', 0.004, true, bodyOpt)
+      add(0, -0.048, 0.012, 1, 0.904, 0.988, '#2b3036', 0.022, false, bodyOpt)
+      add(0, 0.18, 0.982, 0.92, 0.38, 0.018, '#25292f', 0.008, false, bodyOpt)
+      // Recessed central pocket handle groove
+      add(0, 0.432, 0.412, 0.985, 0.05, 0.026, '#1b1e23', 0.004, false, bodyOpt)
+      add(0, 0.432, 0.018, 0.018, 0.05, 0.96, '#1b1e23', 0.003, false, bodyOpt)
+      for (const x of [-1, 1]) {
+        add(0.252 * x, 0.452, 0.018, 0.486, 0.092, 0.39, C, 0.016, false, panelOpt)
+        add(0.252 * x, 0.452, 0.44, 0.486, 0.092, 0.546, light, 0.016, false, panelOpt)
+      }
+      // Minimalist ice/water dispenser niche on upper-left door
+      add(-0.25, 0.492, 0.62, 0.19, 0.018, 0.145, '#1e2228', 0.004, false, bodyOpt)
+      add(-0.25, 0.498, 0.623, 0.17, 0.014, 0.008, '#9aa3ad', 0.002, false, chromeOpt)
+      add(-0.25, 0.498, 0.742, 0.11, 0.006, 0.014, '#cde7ff', 0.002, false, { surface: 'screen' })
       break
+    }
     case 'dryer':
     case 'washer': {
       const bezelOpts = { roughness: 0.14, metalness: 0.25 },
@@ -1019,12 +1256,17 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       applyFridgeDoors(root, 0)
       break
     }
-    case 'tv':
-      add(0, 0, 0, 0.5, 0.94, 0.055, steel)
-      add(0, 0, 0.04, 0.15, 0.22, 0.22, steel)
-      add(0, 0, 0.135, 1, 0.24, 0.865, C)
-      add(0, 0.122, 0.15, 0.98, 0.01, 0.835, '#182632')
+    case 'tv': {
+      const metalOpt: MatOpts = { surface: 'metal', roughness: 0.26, metalness: 0.82 }
+      const backOpt: MatOpts = { surface: 'painted', roughness: 0.38, metalness: 0.25 }
+      add(0, 0.04, 0, 0.46, 0.88, 0.024, '#545b64', 0.008, false, metalOpt)
+      add(0, -0.02, 0.022, 0.095, 0.16, 0.15, '#454b53', 0.006, false, metalOpt)
+      add(0, -0.03, 0.15, 0.58, 0.15, 0.46, '#1f2329', 0.01, false, backOpt)
+      add(0, 0.045, 0.12, 1, 0.075, 0.88, C, 0.005, false, metalOpt)
+      const scr = add(0, 0.082, 0.132, 0.986, 0.016, 0.856, '#0c1219', 0.002, false, { surface: 'screen' })
+      scr.userData.studioMaterial = 'screen'
       break
+    }
     case 'lamp':
     case 'homeFloorLamp': {
       const isHome = f.kind === 'homeFloorLamp'
@@ -1082,15 +1324,84 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       applyFridgeDoors(root, 0)
       break
     }
-    case 'curtain':
-      for (let i = 0; i < 24; i++)
-        add((i - 11.5) / 24, i % 2 ? 0.13 : -0.13, 0, 1 / 24, 0.74, 1, i % 2 ? C : dark, 0.04)
+    case 'curtain': {
+      const rodOpt: MatOpts = { surface: 'metal', roughness: 0.26, metalness: 0.82 }
+      // Brushed metal ceiling/wall curtain rod + end finials + mounting brackets
+      const rod = new T.Mesh(
+        new T.CylinderGeometry(0.011, 0.011, w * 0.99, options.renderDetail ? 24 : 16),
+        mat('#8c929a', rodOpt),
+      )
+      rod.rotation.z = Math.PI / 2
+      rod.position.set(0, h * 0.982, 0)
+      rod.castShadow = true
+      root.add(rod)
+      for (const s of [-1, 1]) {
+        add(s * 0.494, 0, 0.97, 0.012, 0.28, 0.024, '#7d838b', 0.006, true, rodOpt)
+        add(s * 0.36, -0.22, 0.975, 0.012, 0.44, 0.014, '#7d838b', 0.003, false, rodOpt)
+      }
+      // Two continuous wave-pleated linen drape panels (left & right with center split)
+      const cols = options.renderDetail ? 56 : 36
+      const rows = options.renderDetail ? 16 : 10
+      const drapeMat = mat(C, { surface: 'cloth', roughness: 0.86, doubleSided: true })
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? -0.485 * w : 0.018 * w
+        const x1 = side < 0 ? -0.018 * w : 0.485 * w
+        const pos: number[] = []
+        const uvs: number[] = []
+        const idx: number[] = []
+        for (let iy = 0; iy <= rows; iy++) {
+          const ty = iy / rows
+          const yPos = ty * h * 0.972
+          const amp = d * (0.42 - 0.07 * ty)
+          for (let ix = 0; ix <= cols; ix++) {
+            const tx = ix / cols
+            const xPos = x0 + (x1 - x0) * tx
+            const zPos = amp * Math.sin(tx * Math.PI * 9.5 + (side < 0 ? 0 : 0.8))
+            pos.push(xPos, yPos, zPos)
+            uvs.push(tx * 2, ty * 3)
+            if (iy > 0 && ix > 0) {
+              const a = iy * (cols + 1) + ix
+              const b = a - 1
+              const c = a - (cols + 1)
+              const e = c - 1
+              idx.push(e, b, a, e, a, c)
+            }
+          }
+        }
+        const geo = new T.BufferGeometry()
+        geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+        geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
+        geo.setIndex(idx)
+        geo.computeVertexNormals()
+        const panel = new T.Mesh(geo, drapeMat)
+        panel.castShadow = true
+        panel.receiveShadow = true
+        root.add(panel)
+      }
       break
-    case 'chair':
-      feet(0.49, 0.09)
-      add(0, 0, 0.48, 1, 1, 0.1, C, 0.04)
-      add(0, -0.445, 0.56, 1, 0.11, 0.44, dark, 0.046)
+    }
+    case 'chair': {
+      const oakOpt: MatOpts = { surface: 'oak', roughness: 0.44 }
+      // 4 splayed tapered solid-oak legs
+      for (const sx of [-0.41, 0.41]) {
+        addTaperLeg(sx, 0.39, 0, 0.51, 0.021, 0.014, C, 0.06, -sx * 0.07, oakOpt)
+        addTaperLeg(sx, -0.39, 0, 0.94, 0.022, 0.015, C, -0.05, -sx * 0.05, oakOpt)
+      }
+      // Mortised under-seat rails & side stretchers
+      for (const sx of [-0.4, 0.4]) add(sx, 0, 0.22, 0.045, 0.74, 0.026, dark, 0.006, false, oakOpt)
+      add(0, 0, 0.22, 0.78, 0.05, 0.024, dark, 0.006, false, oakOpt)
+      for (const sy of [-0.34, 0.35]) add(0, sy, 0.47, 0.82, 0.055, 0.045, dark, 0.008, false, oakOpt)
+      for (const sx of [-0.38, 0.38]) add(sx, 0.01, 0.47, 0.055, 0.74, 0.045, dark, 0.008, false, oakOpt)
+      // Contoured upholstered fabric seat cushion
+      sculptedCushion(0, 0.03, 0.5, 0.92, 0.86, 0.075, shade(C, 1.18), 0.028, 'seat', 'cloth', false)
+      // Curved Scandinavian wrap backrest (3 angled segments forming smooth arc)
+      add(0, -0.435, 0.73, 0.62, 0.065, 0.23, C, 0.022, false, oakOpt)
+      for (const s of [-1, 1]) {
+        const wing = add(s * 0.355, -0.385, 0.73, 0.25, 0.062, 0.225, C, 0.02, false, oakOpt)
+        wing.rotation.y = s * 0.36
+      }
       break
+    }
     case 'frameDesk': {
       // Thin laminated board, two end frames, levelers and crossed rear braces.
       const top = Math.min(0.012 / h, 0.08)
@@ -1116,27 +1427,111 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
     }
     case 'desk':
     case 'table':
-    case 'dining':
-      feet(0.91, f.kind === 'table' ? 0.07 : 0.047)
-      add(0, 0, 0.9, 1, 1, 0.1, C, 0.03)
-      if (f.kind === 'desk') add(-0.31, 0, 0.51, 0.25, 0.81, 0.39, dark)
+    case 'dining': {
+      const oakOpt: MatOpts = { surface: 'oak', roughness: 0.45 }
+      const pullOpt: MatOpts = { surface: 'metal', roughness: 0.26, metalness: 0.82 }
+      const isTable = f.kind === 'table'
+      const isDesk = f.kind === 'desk'
+      const topH = isTable ? 0.085 : 0.052
+      const legTop = 1 - topH
+      for (const sx of [-0.44, 0.44])
+        for (const sy of [-0.41, 0.41]) {
+          if (isDesk && sx < 0) continue
+          addTaperLeg(
+            sx,
+            sy,
+            0,
+            legTop,
+            isTable ? 0.024 : 0.027,
+            isTable ? 0.015 : 0.017,
+            legs,
+            sy * 0.035,
+            -sx * 0.03,
+            oakOpt,
+          )
+        }
+      // Recessed structural apron under tabletop
+      for (const sy of [-0.39, 0.39])
+        add(isDesk ? 0.12 : 0, sy, legTop - 0.075, isDesk ? 0.64 : 0.86, 0.042, 0.075, dark, 0.006, false, oakOpt)
+      for (const sx of isDesk ? [0.43] : [-0.43, 0.43])
+        add(sx, 0, legTop - 0.075, 0.034, 0.78, 0.075, dark, 0.006, false, oakOpt)
+      // Chamfered solid-wood tabletop with subtle under-bevel shadow lip
+      add(0, 0, 1 - topH, 1, 1, topH, C, 0.012, false, oakOpt)
+      add(0, 0, 1 - topH - 0.014, 0.96, 0.94, 0.016, dark, 0.005, false, oakOpt)
+      if (isTable) {
+        // Slatted lower magazine shelf + styled coffee-table art book
+        for (let i = 0; i < 5; i++) {
+          const sy = -0.28 + i * 0.14
+          add(0, sy, 0.3, 0.84, 0.09, 0.038, shade(C, 0.92), 0.004, false, oakOpt)
+        }
+        add(-0.14, 0.02, 0.34, 0.28, 0.36, 0.055, '#ebe4d6', 0.005, false, { surface: 'painted' })
+      }
+      if (isDesk) {
+        // Left storage pedestal with 3 flush drawers & brushed metal pulls + right kneehole pencil drawer
+        add(-0.325, 0, 0.08, 0.29, 0.86, legTop - 0.09, dark, 0.012, false, oakOpt)
+        for (const sx of [-0.44, -0.21])
+          for (const sy of [-0.38, 0.38])
+            addTaperLeg(sx, sy, 0, 0.085, 0.02, 0.015, legs, 0, 0, oakOpt)
+        for (let i = 0; i < 3; i++) {
+          const dz = 0.11 + i * 0.255
+          add(-0.325, 0.436, dz, 0.27, 0.024, 0.235, C, 0.006, false, oakOpt)
+          add(-0.325, 0.456, dz + 0.15, 0.09, 0.018, 0.016, '#b9965f', 0.003, false, pullOpt)
+        }
+        add(0.14, 0.405, legTop - 0.11, 0.56, 0.022, 0.095, C, 0.005, false, oakOpt)
+        add(0.14, 0.422, legTop - 0.065, 0.1, 0.016, 0.015, '#b9965f', 0.003, false, pullOpt)
+      }
       break
+    }
     case 'drawers':
     case 'closet':
     case 'tvstand': {
-      add(0, -0.043, 0, 1, 0.914, 1, dark)
-      const n = f.kind === 'closet' ? 4 : 3
-      for (let i = 0; i < n; i++) {
-        const row = f.kind === 'drawers'
-        add(
-          row ? 0 : (i - 1.5 + 0.5 * (4 - n)) / n,
-          0.453,
-          row ? i / n + 0.01 : 0.03,
-          row ? 0.98 : 1 / n - 0.009,
-          0.094,
-          row ? 1 / n - 0.018 : 0.957,
-          C,
-        )
+      const oakOpt: MatOpts = { surface: 'oak', roughness: 0.46 }
+      const pullOpt: MatOpts = { surface: 'metal', roughness: 0.24, metalness: 0.84 }
+      if (f.kind === 'tvstand') {
+        // Scandinavian media console on tapered oak legs with slatted side doors & open center media bay
+        for (const sx of [-0.44, 0, 0.44])
+          for (const sy of [-0.38, 0.38])
+            addTaperLeg(sx, sy, 0, 0.24, 0.022, 0.014, legs, 0, 0, oakOpt)
+        add(0, -0.02, 0.23, 1, 0.94, 0.77, dark, 0.014, false, oakOpt)
+        add(0, 0, 0.94, 1, 0.98, 0.06, C, 0.008, false, oakOpt)
+        // Center open media compartment + shelf + matte media player
+        add(0, 0.03, 0.28, 0.32, 0.88, 0.64, shade(C, 0.52), 0.006, false, oakOpt)
+        add(0, 0.04, 0.58, 0.315, 0.84, 0.04, C, 0.004, false, oakOpt)
+        add(0, 0.12, 0.625, 0.24, 0.58, 0.11, '#1d2026', 0.005, false, { surface: 'metal', roughness: 0.34, metalness: 0.55 })
+        // Left & right slatted cabinet doors
+        for (const s of [-1, 1]) {
+          const cx = s * 0.33
+          add(cx, 0.462, 0.27, 0.318, 0.036, 0.65, C, 0.007, false, oakOpt)
+          for (let k = -3; k <= 3; k++)
+            add(cx + k * 0.038, 0.484, 0.31, 0.016, 0.014, 0.57, shade(C, 0.84), 0.003, false, oakOpt)
+          add(cx - s * 0.125, 0.496, 0.58, 0.012, 0.022, 0.18, '#c29d63', 0.003, false, pullOpt)
+        }
+      } else if (f.kind === 'drawers') {
+        for (const sx of [-0.43, 0.43])
+          for (const sy of [-0.38, 0.38])
+            addTaperLeg(sx, sy, 0, 0.13, 0.022, 0.015, legs, 0, 0, oakOpt)
+        add(0, -0.03, 0.12, 0.99, 0.92, 0.85, dark, 0.012, false, oakOpt)
+        add(0, 0, 0.962, 1, 0.98, 0.038, C, 0.007, false, oakOpt)
+        for (let i = 0; i < 3; i++) {
+          const z0 = 0.145 + i * 0.272
+          add(0, 0.448, z0, 0.964, 0.045, 0.254, C, 0.008, false, oakOpt)
+          add(0, 0.468, z0 + 0.022, 0.92, 0.016, 0.21, shade(C, 1.05), 0.005, false, oakOpt)
+          for (const sx of [-0.22, 0.22])
+            add(sx, 0.486, z0 + 0.145, 0.095, 0.024, 0.018, '#b9965f', 0.003, false, pullOpt)
+        }
+      } else {
+        // closet: 4-door wardrobe with recessed toe-kick plinth, shaker door bevels & long slim metal pulls
+        const cabOpt: MatOpts = { surface: 'painted', roughness: 0.44, clearcoat: 0.12 }
+        add(0, -0.05, 0, 0.98, 0.86, 0.038, dark, 0.004, false, cabOpt)
+        add(0, -0.038, 0.036, 1, 0.92, 0.946, dark, 0.01, false, cabOpt)
+        add(0, -0.02, 0.98, 1, 0.955, 0.02, C, 0.004, false, cabOpt)
+        for (let i = 0; i < 4; i++) {
+          const cx = (i - 1.5) / 4
+          add(cx, 0.445, 0.044, 0.241, 0.044, 0.928, C, 0.006, false, cabOpt)
+          add(cx, 0.468, 0.075, 0.205, 0.014, 0.866, shade(C, 0.96), 0.004, false, cabOpt)
+          const hx = cx + (i % 2 === 0 ? 0.095 : -0.095)
+          add(hx, 0.485, 0.38, 0.01, 0.024, 0.19, '#9aa1aa', 0.002, false, pullOpt)
+        }
       }
       break
     }
@@ -1182,8 +1577,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
         alumOpts = { roughness: 0.3, metalness: 0.55 },
         doorFrame = '#1c1f24',
         doorFrameOpts = { roughness: 0.3, metalness: 0.48 },
-        glassOpts = { roughness: 0.08, metalness: 0.38, opacity: 0.58 },
-        clothOpts = { roughness: 0.85, metalness: 0.02 }
+        glassOpts = { roughness: 0.08, metalness: 0.38, opacity: 0.58, surface: 'furniture-glass' as const },
+        clothOpts = { roughness: 0.85, metalness: 0.02, surface: 'cloth' as const }
       add(0, -0.475, 0, 1, 0.05, 1, dark, 0.005)
       for (const px of [-0.488, -0.01, 0.01, 0.488]) add(px, 0, 0, 0.02, 0.98, 1, C, 0.004)
       add(0, 0, 0, 1, 0.98, 0.042, C, 0.005)
@@ -1304,88 +1699,29 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeSofa': {
-      // Keep the original three-seat sofa design and dimensions. The offline
-      // model adds upholstery detail without changing the editor model.
-      const cushion = (
-        x: number, y: number, z: number, W: number, D: number, H: number,
-        color: string, radius: number, seamPlane: 'seat' | 'back',
-      ) => {
-        const m = add(x, y, z, W, D, H, color, radius)
-        if (!options.renderDetail) return m
-        const sx = W * w, sy = H * h, sz = D * d
-        const bevel = Math.min(radius, sx / 2, sy / 2, sz / 2)
-        m.geometry.dispose()
-        const detail = new RoundedBoxGeometry(sx, sy, sz, 12, bevel)
-        // Shallow creases on the visible face. Inward displacements leave
-        // the closed product's outer envelope and every component anchor intact.
-        const pos = detail.attributes.position
-        const normals = detail.attributes.normal
-        for (let j = 0; j < pos.count; j++) {
-          const px = pos.getX(j), py = pos.getY(j), pz = pos.getZ(j)
-          const nx = normals.getX(j), ny = normals.getY(j), nz = normals.getZ(j)
-          const u = 2 * px / sx
-          const v = seamPlane === 'seat' ? 2 * pz / sz : 2 * py / sy
-          const facing = seamPlane === 'seat' ? Math.max(0, ny) : Math.max(0, nz)
-          const edge = Math.max(0, 1 - u * u) * Math.max(0, 1 - v * v)
-          const crease = Math.min(.0025, bevel * .06) * facing * edge *
-            Math.pow(Math.sin(12 * u + 2 * Math.sin(5 * v)), 8) *
-            (.35 + .65 * Math.pow(Math.abs(v), 2))
-          pos.setXYZ(j, px - crease * nx, py - crease * ny, pz - crease * nz)
-        }
-        pos.needsUpdate = true
-        detail.computeBoundingBox()
-        detail.computeBoundingSphere()
-        m.geometry = detail
-        m.userData.studioMaterial = 'leather'
-        // Fine piping around the cushion perimeter. Follow its rounded
-        // section rather than painting a straight line across its surface.
-        const A = sx / 2, B = (seamPlane === 'seat' ? sz : sy) / 2
-        const thread = Math.min(.0011, A * .03, B * .03)
-        const aa = A - thread * .9, bb = B - thread * .9
-        const r = Math.max(thread, Math.min(bevel, aa, bb))
-        const points: T.Vector3[] = []
-        for (let k = 0; k < 4; k++) {
-          const mid = k * Math.PI / 2 + Math.PI / 4
-          const cx = Math.sign(Math.cos(mid)) * (aa - r)
-          const cy = Math.sign(Math.sin(mid)) * (bb - r)
-          for (let j = 0; j <= 12; j++) {
-            const a = k * Math.PI / 2 + j * Math.PI / 24
-            const xx = cx + r * Math.cos(a)
-            const yy = cy + r * Math.sin(a)
-            points.push(seamPlane === 'seat' ? new T.Vector3(xx, 0, yy) : new T.Vector3(xx, yy, 0))
-          }
-        }
-        const piping = new T.Mesh(
-          new T.TubeGeometry(new T.CatmullRomCurve3(points, true, 'centripetal'), 128, thread, 8, true),
-          mat(shade(color, .86), { roughness: .62, metalness: 0 }),
-        )
-        piping.userData.studioMaterial = 'leather'
-        piping.castShadow = true
-        piping.receiveShadow = true
-        m.add(piping)
-        return m
-      }
-      add(0, 0, 0, 0.94, 0.9, 0.022, '#2a2623', 0.005)
+      // Sculpted top-grain leather three-seat sofa with subtle upholstery creases and 3D perimeter piping
+      // active in both the live 3D editor and offline export while preserving exact outer envelope.
+      add(0, 0, 0, 0.94, 0.9, 0.022, '#2a2623', 0.005, false, { surface: 'oak', roughness: 0.5 })
       for (const i of [-1, 1]) {
-        add(0.435 * i, 0.02, 0.02, 0.126, 0.92, 0.47, C, 0.06)
-        cushion(0.428 * i, 0.04, 0.42, 0.14, 0.86, 0.15, light, 0.07, 'seat')
-        add(0.432 * i, -0.33, 0.46, 0.126, 0.28, 0.25, C, 0.06)
+        add(0.435 * i, 0.02, 0.02, 0.126, 0.92, 0.47, C, 0.06, false, { surface: 'leather' })
+        sculptedCushion(0.428 * i, 0.04, 0.42, 0.14, 0.86, 0.15, light, 0.07, 'seat', 'leather')
+        add(0.432 * i, -0.33, 0.46, 0.126, 0.28, 0.25, C, 0.06, false, { surface: 'leather' })
       }
       for (const i of [-1, 0, 1]) {
         const cx = i * 0.25
-        add(cx, 0.37, 0.03, 0.241, 0.22, 0.26, dark, 0.035)
-        add(cx, -0.04, 0.03, 0.243, 0.78, 0.26, dark, 0.02)
-        cushion(cx, 0.095, 0.28, 0.242, 0.77, 0.175, light, 0.068, 'seat')
-        add(cx, -0.44, 0.03, 0.243, 0.11, 0.91, dark, 0.04)
-        cushion(cx, -0.295, 0.44, 0.24, 0.25, 0.31, C, 0.075, 'back')
-        cushion(cx, -0.315, 0.74, 0.24, 0.23, 0.245, light, 0.072, 'back')
+        add(cx, 0.37, 0.03, 0.241, 0.22, 0.26, dark, 0.035, false, { surface: 'leather' })
+        add(cx, -0.04, 0.03, 0.243, 0.78, 0.26, dark, 0.02, false, { surface: 'leather' })
+        sculptedCushion(cx, 0.095, 0.28, 0.242, 0.77, 0.175, light, 0.068, 'seat', 'leather')
+        add(cx, -0.44, 0.03, 0.243, 0.11, 0.91, dark, 0.04, false, { surface: 'leather' })
+        sculptedCushion(cx, -0.295, 0.44, 0.24, 0.25, 0.31, C, 0.075, 'back', 'leather')
+        sculptedCushion(cx, -0.315, 0.74, 0.24, 0.23, 0.245, light, 0.072, 'back', 'leather')
       }
       break
     }
     case 'homeFridge': {
-      const shellOpts = { roughness: 0.42, metalness: 0.35 },
-        linerOpts = { roughness: 0.52, metalness: 0.02 },
-        glassPanel = { roughness: 0.14, metalness: 0.12 },
+      const shellOpts: MatOpts = { roughness: 0.42, metalness: 0.35, surface: 'metal' },
+        linerOpts: MatOpts = { roughness: 0.52, metalness: 0.02, surface: 'painted' },
+        glassPanel: MatOpts = { roughness: 0.14, metalness: 0.08, clearcoat: 0.78, surface: 'painted' },
         shelfGlass = { roughness: 0.15, metalness: 0.08, opacity: 0.38 },
         drawerFrost = { roughness: 0.28, metalness: 0.05, opacity: 0.44 },
         ledOpts = { roughness: 0.12, metalness: 0.1 },
@@ -1728,8 +2064,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeDishwasher': {
-      const bodyOpts = { roughness: 0.34, metalness: 0.08 },
-        glassOpts = { roughness: 0.14, metalness: 0.1 }
+      const bodyOpts: MatOpts = { roughness: 0.34, metalness: 0.08, surface: 'painted' },
+        glassOpts: MatOpts = { roughness: 0.14, metalness: 0.08, clearcoat: 0.76, surface: 'painted' }
       add(0, -0.05, 0, 1, 0.9, 1, '#f4f5f7', 0.012, false, bodyOpts)
       add(0, 0.445, 0, 0.995, 0.09, 0.2, '#f4f5f7', 0.006, false, bodyOpts)
       add(0, 0.44, 0.2, 0.98, 0.07, 0.022, '#2a2d32', 0.003, false, bodyOpts)
@@ -1739,8 +2075,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeTv': {
-      const bodyOpts = { roughness: 0.42, metalness: 0.35 },
-        screenOpts = { roughness: 0.12, metalness: 0.22 }
+      const bodyOpts: MatOpts = { roughness: 0.36, metalness: 0.45, surface: 'metal' },
+        screenOpts: MatOpts = { roughness: 0.11, metalness: 0.22, surface: 'screen' }
       add(0, -0.34, 0.28, 0.42, 0.28, 0.42, '#262930', 0.002, false, bodyOpts)
       add(0, 0.04, 0, 1, 0.65, 1, C, 0.004, false, bodyOpts)
       add(0, 0.39, 0.015, 0.986, 0.16, 0.972, '#090b0e', 0.002, false, screenOpts).userData.studioMaterial = 'screen'
@@ -1748,9 +2084,9 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeTvStand': {
-      const woodOpts = { roughness: 0.68, metalness: 0.02 },
-        whiteOpts = { roughness: 0.42, metalness: 0.04 },
-        soundOpts = { roughness: 0.48, metalness: 0.2 }
+      const woodOpts: MatOpts = { roughness: 0.52, metalness: 0.02, surface: 'oak' },
+        whiteOpts: MatOpts = { roughness: 0.38, metalness: 0.03, clearcoat: 0.18, surface: 'painted' },
+        soundOpts: MatOpts = { roughness: 0.62, metalness: 0.12, surface: 'cloth' }
       add(0, -0.02, 0, 0.56, 0.88, 0.07, '#b5a28e', 0.002, false, woodOpts)
       add(0, -0.01, 0.07, 0.58, 0.94, 0.79, '#f4f4f1', 0.006, false, whiteOpts)
       for (const s of [-1, 1]) {
@@ -1765,8 +2101,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeSpeaker': {
-      const boxOpts = { roughness: 0.44, metalness: 0.12 },
-        grilleOpts = { roughness: 0.88, metalness: 0.04 }
+      const boxOpts: MatOpts = { roughness: 0.4, metalness: 0.14, surface: 'painted' },
+        grilleOpts: MatOpts = { roughness: 0.88, metalness: 0.02, surface: 'cloth' }
       for (const sx of [-0.38, 0.38])
         for (const sy of [-0.38, 0.38]) add(sx, sy, 0, 0.12, 0.12, 0.03, '#0d0e11', 0.003, false, boxOpts)
       add(0, -0.01, 0.03, 1, 0.94, 0.97, C, 0.008, false, boxOpts)
@@ -1798,8 +2134,8 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeShelf': {
-      const woodOpts = { roughness: 0.62, metalness: 0.04 },
-        chromeOpts = { roughness: 0.22, metalness: 0.78 }
+      const woodOpts: MatOpts = { roughness: 0.5, metalness: 0.02, surface: 'oak' },
+        chromeOpts: MatOpts = { roughness: 0.18, metalness: 0.86, surface: 'metal' }
       for (let i = 0; i < 5; i++) add(0, 0, i * 0.238, 1, 1, 0.048, C, 0.004, false, woodOpts)
       for (let tier = 0; tier < 4; tier++) {
         const z0 = tier * 0.238 + 0.048,
@@ -1811,9 +2147,9 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeLiftTable': {
-      const oakOpts = { roughness: 0.56, metalness: 0.02 },
-        creamOpts = { roughness: 0.44, metalness: 0.04 },
-        hwOpts = { roughness: 0.3, metalness: 0.5 }
+      const oakOpts: MatOpts = { roughness: 0.48, metalness: 0.02, surface: 'oak' },
+        creamOpts: MatOpts = { roughness: 0.36, metalness: 0.03, clearcoat: 0.22, surface: 'painted' },
+        hwOpts: MatOpts = { roughness: 0.26, metalness: 0.68, surface: 'metal' }
       // 4 tapered light-oak cylindrical legs (matching product photos)
       const legGeo = new T.CylinderGeometry(0.024, 0.014, 0.44 * h, 18)
       const legMat = mat('#d4bc9b', oakOpts)
@@ -1859,9 +2195,9 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       break
     }
     case 'homeUmbrellaStand': {
-      const metalOpts = { roughness: 0.38, metalness: 0.52 },
-        fabricOpts = { roughness: 0.65, metalness: 0.02 },
-        woodOpts = { roughness: 0.55, metalness: 0.04 }
+      const metalOpts: MatOpts = { roughness: 0.34, metalness: 0.62, surface: 'metal' },
+        fabricOpts: MatOpts = { roughness: 0.72, metalness: 0.02, surface: 'cloth' },
+        woodOpts: MatOpts = { roughness: 0.48, metalness: 0.02, surface: 'oak' }
       add(0, 0, 0, 0.98, 0.98, 0.03, C, 0.004, false, metalOpts)
       add(0, 0, 0.49, 0.94, 0.94, 0.025, C, 0.004, false, metalOpts)
       for (const sx of [-0.42, 0.42])
@@ -1878,30 +2214,14 @@ export function furniture(f: Item, options: { renderDetail?: boolean } = {}) {
       }
       break
     }
+    case 'rug':
+      add(0, 0, 0, 1, 1, 0.62, shade(C, 0.88), 0.006, false, { surface: 'rug' })
+      add(0, 0, 0.38, 0.976, 0.968, 0.62, C, 0.006, false, { surface: 'rug' })
+      break
     default:
-      add(0, 0, 0, 1, 1, 1, C)
+      add(0, 0, 0, 1, 1, 1, C, 0.018)
   }
-  if (f.kind === 'homeTv' || typeof document === 'undefined') return root
-  const a = document.createElement('canvas')
-  a.width = a.height = 128
-  const ctx = a.getContext('2d')!
-  ctx.shadowColor = '#382818'
-  ctx.shadowBlur = 11
-  ctx.fillStyle = '#302317'
-  ctx.fillRect(14, 14, 100, 100)
-  const shadow = new T.Mesh(
-    new T.PlaneGeometry(w * 1.26, d * 1.26),
-    new T.MeshBasicMaterial({
-      map: new T.CanvasTexture(a),
-      opacity: 0.18,
-      transparent: true,
-      depthWrite: false,
-    }),
-  )
-  shadow.rotation.x = -Math.PI / 2
-  shadow.position.y = 0.001
-  root.add(shadow)
-  return root
+  return attachShadow(root)
 }
 export async function readModel(src: string) {
   let buffer: ArrayBuffer

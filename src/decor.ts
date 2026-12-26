@@ -1,6 +1,7 @@
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { createFurniturePBRMaterial, type FurnitureSurface } from './materials.ts'
 import type { Item } from './project.ts'
 
 // Unmirrored plan coordinates in mm. Wall pieces face into the room.
@@ -64,36 +65,90 @@ export const hanging: Partial<Record<DecorKind, number>> = {
 
 const V = T.Vector3
 const pi = Math.PI
+type DecorSurface =
+  | 'painted'
+  | 'oak'
+  | 'cloth'
+  | 'china'
+  | 'foliage'
+  | 'furniture-glass'
+  | 'rattan'
+  | 'stone'
+  | 'rug'
+  | 'mirror'
+
+const canonicalTag = (s: DecorSurface): string =>
+  s === 'rattan' || s === 'rug'
+    ? 'cloth'
+    : s === 'stone'
+      ? 'china'
+      : s === 'mirror'
+        ? 'painted'
+        : s
+
 export function decorModel(f: Item, detail: boolean) {
   const group = new T.Group(),
     k = f.kind,
     tint = f.color
-  const segments = detail ? 64 : 28
+  const segments = detail ? 64 : 36
+  const matCache = new Map<string, T.MeshStandardMaterial>()
   function mesh(
     geo: T.BufferGeometry,
     color: string,
     x = 0,
     y = 0,
     z = 0,
-    surface = 'painted',
-    roughness = 0.5,
-    metalness = 0,
+    surface: DecorSurface = 'painted',
+    roughness?: number,
+    metalness?: number,
+    doubleSided = false,
   ) {
     const glass = surface === 'furniture-glass'
-    const material = new T.MeshStandardMaterial({
-      color,
-      roughness,
-      metalness,
-      transparent: glass,
-      opacity: glass ? 0.21 : 1,
-      depthWrite: !glass,
-    })
+    const isMirror = surface === 'mirror' || ((metalness ?? 0) >= 0.96 && (roughness ?? 1) <= 0.04)
+    const pbrSurface: FurnitureSurface = isMirror
+      ? 'mirror'
+      : glass
+        ? 'furniture-glass'
+        : (metalness ?? 0) >= 0.45
+          ? 'metal'
+          : surface
+    const matKey = `${color}:${pbrSurface}:${roughness ?? ''}:${metalness ?? ''}:${doubleSided ? 1 : 0}`
+    let material = matCache.get(matKey)
+    if (!material) {
+      material = createFurniturePBRMaterial(color, pbrSurface, {
+        roughness,
+        metalness,
+        doubleSided,
+        ...(k === 'rubberTree' && surface === 'foliage' ? { clearcoat: 0.56 } : {}),
+        ...(k === 'rubberTree' && surface === 'china' ? { clearcoat: 0.94 } : {}),
+      })
+      matCache.set(matKey, material)
+    }
     const m = new T.Mesh(geo, material)
     m.position.set(x, y, z)
-    m.userData.studioMaterial = surface
+    m.userData.studioMaterial = canonicalTag(surface)
+    m.userData.pbrSurface = pbrSurface
     m.castShadow = !glass
     m.receiveShadow = true
     group.add(m)
+    return m
+  }
+  function glowMesh(
+    geo: T.BufferGeometry,
+    color: string,
+    emissiveHex: string,
+    intensity: number,
+    x = 0,
+    y = 0,
+    z = 0,
+    surface: DecorSurface = 'painted',
+    roughness?: number,
+    doubleSided = false,
+  ) {
+    const m = mesh(geo, color, x, y, z, surface, roughness, undefined, doubleSided)
+    m.material = m.material.clone()
+    m.material.emissive = new T.Color(emissiveHex)
+    m.material.emissiveIntensity = intensity
     return m
   }
   function box(
@@ -104,19 +159,57 @@ export function decorModel(f: Item, detail: boolean) {
     h: number,
     d: number,
     c: string,
-    s = 'painted',
-    metal = 0,
+    s: DecorSurface = 'painted',
+    metal?: number,
+    bevel = 0.006,
   ) {
     return mesh(
-      new RoundedBoxGeometry(w, h, d, detail ? 2 : 1, Math.min(0.003, w / 5, h / 5, d / 5)),
+      new RoundedBoxGeometry(w, h, d, detail ? 4 : 3, Math.min(bevel, w / 4.5, h / 4.5, d / 4.5)),
       c,
       x,
       y,
       z,
       s,
-      s === 'furniture-glass' ? 0.05 : 0.36,
+      s === 'furniture-glass' ? 0.05 : undefined,
       metal,
     )
+  }
+  function cushion(
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    c: string,
+    radius = 0.048,
+    plane: 'seat' | 'back' = 'seat',
+  ) {
+    const bevel = Math.min(radius, w * 0.45, h * 0.45, d * 0.45)
+    const geo = new RoundedBoxGeometry(w, h, d, detail ? 8 : 5, bevel)
+    const pos = geo.attributes.position
+    const norm = geo.attributes.normal
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i),
+        py = pos.getY(i),
+        pz = pos.getZ(i)
+      const nx = norm.getX(i),
+        ny = norm.getY(i),
+        nz = norm.getZ(i)
+      const u = (2 * px) / Math.max(w, 1e-4)
+      const v = plane === 'seat' ? (2 * pz) / Math.max(d, 1e-4) : (2 * py) / Math.max(h, 1e-4)
+      const facing = plane === 'seat' ? Math.max(0, ny) : Math.max(0, nz)
+      const edge = Math.max(0, 1 - u * u) * Math.max(0, 1 - v * v)
+      const crease =
+        Math.min(0.0024, bevel * 0.06) *
+        facing *
+        edge *
+        Math.pow(Math.sin(10 * u + 1.8 * Math.sin(5 * v)), 8)
+      pos.setXYZ(i, px - crease * nx, py - crease * ny, pz - crease * nz)
+    }
+    pos.needsUpdate = true
+    geo.computeVertexNormals()
+    return mesh(geo, c, x, y, z, 'cloth')
   }
   function disc(x: number, y: number, z: number, r: number, c: string, metal = 0) {
     const m = mesh(
@@ -125,20 +218,25 @@ export function decorModel(f: Item, detail: boolean) {
       x,
       y,
       z,
-      'painted',
-      metal ? 0.035 : 0.75,
+      metal >= 0.98 ? 'mirror' : 'painted',
+      metal ? 0.03 : 0.68,
       metal,
     )
     m.rotation.x = pi / 2
     return m
   }
-  function branch(points: T.Vector3[], radius: number, color: string) {
+  function branch(points: T.Vector3[], radius: number, color: string, surf: DecorSurface = 'oak') {
     mesh(
-      new T.TubeGeometry(new T.CatmullRomCurve3(points), detail ? 14 : 7, radius, detail ? 8 : 5, false),
+      new T.TubeGeometry(new T.CatmullRomCurve3(points), detail ? 18 : 10, radius, detail ? 10 : 7, false),
       color,
+      0,
+      0,
+      0,
+      surf,
+      0.62,
     )
   }
-  // Curved leaf blades with a central fold, rolled edges and a raised midrib.
+  // Curved leaf blades with UVs, central fold, rolled edges, raised midrib and species contour.
   function leaf(
     start: T.Vector3,
     angle: number,
@@ -149,39 +247,53 @@ export function decorModel(f: Item, detail: boolean) {
   ) {
     const direction = new V(Math.cos(angle), 0, Math.sin(angle)),
       side = new V(-direction.z, 0, direction.x)
-    const rows = detail ? 16 : 8,
-      cols = detail ? 6 : 4,
+    const isMonstera = k === 'monstera'
+    const isRubber = k === 'rubberTree'
+    const rows = detail ? (isMonstera ? 22 : 16) : isMonstera ? 14 : 10,
+      cols = detail ? 8 : 6,
       pos: number[] = [],
+      uvs: number[] = [],
       idx: number[] = [],
       rib: T.Vector3[] = []
     for (let i = 0; i <= rows; i++) {
-      const t = i / rows,
-        span = width * (0.007 + Math.sin(pi * t) ** 0.68)
+      const t = i / rows
+      let profile = Math.sin(pi * t) ** (isRubber ? 0.56 : 0.68)
+      if (isMonstera) {
+        // Characteristic Monstera deliciosa heart base + lateral fenestration notches
+        const fen =
+          1 -
+          0.62 * Math.exp(-(((t - 0.34) / 0.045) ** 2)) -
+          0.66 * Math.exp(-(((t - 0.56) / 0.045) ** 2)) -
+          0.58 * Math.exp(-(((t - 0.76) / 0.042) ** 2))
+        profile = Math.sin(pi * t) ** 0.58 * Math.max(0.22, fen)
+      }
+      const span = width * (0.008 + profile)
       const mid = start.clone().addScaledVector(direction, length * t)
-      mid.y += length * (lift * t + 0.32 * Math.sin(pi * t))
+      mid.y += length * (lift * t + (isRubber ? 0.24 : 0.32) * Math.sin(pi * t))
       rib.push(mid)
       for (let j = 0; j <= cols; j++) {
         const s = (2 * j) / cols - 1
         const p = mid.clone().addScaledVector(side, span * s)
-        p.y += span * (0.25 * Math.abs(s) + s * (0.4 * Math.sin(t * 4 + n) + 0.05 * Math.sin(28 * t)))
+        p.y += span * ((isRubber ? 0.18 : 0.25) * Math.abs(s) + s * (0.34 * Math.sin(t * 4 + n) + 0.04 * Math.sin(24 * t)))
         pos.push(...p.toArray())
+        uvs.push((s + 1) * 0.5, t)
         const a = i * (cols + 1) + j
         if (i && j) idx.push(a - cols - 2, a - 1, a, a - cols - 2, a, a - cols - 1)
       }
     }
     const geo = new T.BufferGeometry()
     geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
     geo.setIndex(idx)
     geo.computeVertexNormals()
     const shades =
       k === 'oliveTree'
         ? ['#667343', '#88925f', '#475b32']
-        : k === 'rubberTree'
+        : isRubber
           ? ['#1a3d25', '#244d31', '#15321e', '#2d5938']
           : ['#295838', '#427745', '#315f30', '#558147']
-    const blade = mesh(geo, shades[n % shades.length], 0, 0, 0, 'foliage', k === 'rubberTree' ? 0.21 : 0.39)
-    blade.material.side = T.DoubleSide
-    if (width > 0.05) branch(rib, 0.002, k === 'rubberTree' ? '#986958' : '#83a557')
+    mesh(geo, shades[n % shades.length], 0, 0, 0, 'foliage', isRubber ? 0.19 : 0.34, undefined, true)
+    if (width > 0.05) branch(rib, 0.0022, isRubber ? '#986958' : '#83a557', 'foliage')
   }
   if (k === 'oliveTree' || k === 'strelitzia' || k === 'budVase') {
     const vase = k === 'budVase',
@@ -494,9 +606,7 @@ export function decorModel(f: Item, detail: boolean) {
         0.25,
       )
     }
-    const glow = mesh(new T.SphereGeometry(0.048, 20, 14), '#fff3d6', 0, 0.055, 0, 'painted', 0.15)
-    glow.material.emissive = new T.Color('#ffe2a8')
-    glow.material.emissiveIntensity = 0.85
+    glowMesh(new T.SphereGeometry(0.048, 20, 14), '#fff3d6', '#ffe2a8', 0.85, 0, 0.055, 0, 'painted', 0.15)
     mesh(new T.CylinderGeometry(0.022, 0.028, 0.055, 24), '#b8945d', 0, 0.19, 0, 'painted', 0.25, 0.82)
     mesh(new T.CylinderGeometry(0.004, 0.004, 0.21, 12), '#3c3a37', 0, 0.31, 0, 'painted', 0.6)
     mesh(new T.CylinderGeometry(0.052, 0.06, 0.028, 28), tint, 0, 0.406, 0, 'painted', 0.32, 0.2)
@@ -524,23 +634,21 @@ export function decorModel(f: Item, detail: boolean) {
       domeProf.push([0.16 * Math.cos(a), 0.26 + 0.18 * Math.sin(a)])
     }
     domeProf.push([0, 0.44])
-    const dome = mesh(
+    glowMesh(
       new T.LatheGeometry(domeProf.map(([x, y]) => new T.Vector2(x, y)), segments),
       tint,
+      '#ffdca4',
+      0.22,
       0,
       0,
       0,
       'china',
       0.2,
     )
-    dome.material.emissive = new T.Color('#ffdca4')
-    dome.material.emissiveIntensity = 0.22
-    const bulb = mesh(new T.SphereGeometry(0.042, 18, 14), '#fff5dc', 0, 0.27, 0, 'painted', 0.15)
-    bulb.material.emissive = new T.Color('#ffe4ad')
-    bulb.material.emissiveIntensity = 0.9
+    glowMesh(new T.SphereGeometry(0.042, 18, 14), '#fff5dc', '#ffe4ad', 0.9, 0, 0.27, 0, 'painted', 0.15)
     mesh(new T.CylinderGeometry(0.016, 0.016, 0.012, 20), '#b8945d', 0, 0.443, 0, 'painted', 0.24, 0.85)
   } else if (k === 'arcFloorLamp') {
-    mesh(new T.CylinderGeometry(0.16, 0.17, 0.26, segments), tint, -0.34, 0.13, 0, 'china', 0.45)
+    mesh(new T.CylinderGeometry(0.16, 0.17, 0.26, segments), tint, -0.34, 0.13, 0, 'stone', 0.45)
     const curvePts = [
       new V(-0.34, 0.25, 0),
       new V(-0.34, 1.18, 0),
@@ -574,24 +682,20 @@ export function decorModel(f: Item, detail: boolean) {
       0.24,
       0.82,
     )
-    const bulb = mesh(new T.SphereGeometry(0.055, 18, 14), '#fff5dc', 0.33, 1.55, 0, 'painted', 0.2)
-    bulb.material.emissive = new T.Color('#ffe3aa')
-    bulb.material.emissiveIntensity = 0.9
+    glowMesh(new T.SphereGeometry(0.055, 18, 14), '#fff5dc', '#ffe3aa', 0.9, 0.33, 1.55, 0, 'painted', 0.2)
   } else if (k === 'wallSconce') {
     disc(0, 0.19, -0.065, 0.058, tint, 0.84)
     box(0, 0.19, -0.025, 0.018, 0.018, 0.08, tint, 'painted', 0.84)
     mesh(new T.CylinderGeometry(0.008, 0.008, 0.38, 18), tint, 0, 0.19, 0.01, 'painted', 0.24, 0.84)
-    const globe = mesh(new T.SphereGeometry(0.072, 26, 20), '#fffaf0', 0, 0.22, 0.02, 'china', 0.18)
-    globe.material.emissive = new T.Color('#ffe7b8')
-    globe.material.emissiveIntensity = 0.72
+    glowMesh(new T.SphereGeometry(0.072, 26, 20), '#fffaf0', '#ffe7b8', 0.72, 0, 0.22, 0.02, 'china', 0.18)
   } else if (k === 'boucleChair') {
     for (const sx of [-0.26, 0.26])
       for (const sz of [-0.24, 0.24])
         mesh(new T.CylinderGeometry(0.022, 0.016, 0.2, 18), '#8e6946', sx, 0.1, sz, 'oak', 0.45)
     const seat = mesh(new T.CylinderGeometry(0.35, 0.33, 0.18, segments), tint, 0, 0.28, 0.02, 'cloth', 0.92)
     seat.scale.set(1.06, 1, 1.02)
-    const cushion = mesh(new T.SphereGeometry(0.33, 28, 18), tint, 0, 0.37, 0.03, 'cloth', 0.94)
-    cushion.scale.set(1.02, 0.34, 0.98)
+    const seatPad = mesh(new T.SphereGeometry(0.33, 28, 18), tint, 0, 0.37, 0.03, 'cloth', 0.94)
+    seatPad.scale.set(1.02, 0.34, 0.98)
     const backArc = new T.CatmullRomCurve3([
       new V(-0.32, 0.48, 0.16),
       new V(-0.35, 0.56, -0.12),
@@ -599,8 +703,8 @@ export function decorModel(f: Item, detail: boolean) {
       new V(0.35, 0.56, -0.12),
       new V(0.32, 0.48, 0.16),
     ])
-    mesh(new T.TubeGeometry(backArc, detail ? 32 : 18, 0.115, detail ? 16 : 10, false), tint, 0, 0, 0, 'cloth', 0.94)
-    box(0, 0.38, -0.26, 0.54, 0.28, 0.14, tint, 'cloth')
+    mesh(new T.TubeGeometry(backArc, detail ? 32 : 18, 0.115, detail ? 16 : 10, false), tint, 0, 0, 0, 'cloth', 0.9)
+    cushion(0, 0.38, -0.26, 0.54, 0.28, 0.14, tint, 0.055, 'back')
   } else if (k === 'rattanBench') {
     const w = 1.18,
       d = 0.4
@@ -618,22 +722,22 @@ export function decorModel(f: Item, detail: boolean) {
         leg.rotation.z = -sx * 0.06
       }
     box(0, 0.39, 0, w, 0.045, d, tint, 'oak')
-    box(0, 0.415, 0, w - 0.09, 0.012, d - 0.08, '#dfc49b', 'cloth')
+    box(0, 0.415, 0, w - 0.09, 0.012, d - 0.08, '#dfc49b', 'rattan')
     box(0, 0.14, 0, w - 0.18, 0.024, 0.028, tint, 'oak')
-    const bolster = mesh(new T.CylinderGeometry(0.055, 0.055, 0.34, 22), '#ebe4d8', w * 0.3, 0.455, 0, 'cloth', 0.88)
+    const bolster = mesh(new T.CylinderGeometry(0.055, 0.055, 0.34, 24), '#ebe4d8', w * 0.3, 0.455, 0, 'cloth', 0.88)
     bolster.rotation.x = pi / 2
   } else if (k === 'travertineTable') {
-    mesh(new T.CylinderGeometry(0.24, 0.24, 0.036, segments), tint, 0, 0.502, 0, 'china', 0.42)
-    mesh(new T.CylinderGeometry(0.145, 0.165, 0.484, segments), tint, 0, 0.242, 0, 'china', 0.48)
+    mesh(new T.CylinderGeometry(0.24, 0.24, 0.036, segments), tint, 0, 0.502, 0, 'stone', 0.42)
+    mesh(new T.CylinderGeometry(0.145, 0.165, 0.484, segments), tint, 0, 0.242, 0, 'stone', 0.48)
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * pi * 2
       mesh(
-        new T.CylinderGeometry(0.018, 0.02, 0.47, 12),
+        new T.CylinderGeometry(0.018, 0.02, 0.47, 14),
         '#cfc3b0',
         0.148 * Math.cos(a),
         0.24,
         0.148 * Math.sin(a),
-        'china',
+        'stone',
         0.5,
       )
     }
@@ -676,7 +780,7 @@ export function decorModel(f: Item, detail: boolean) {
     for (const i of [-1, 0, 1]) {
       const cx = i * (dw + 0.01)
       box(cx, 0.48, d * 0.5 - 0.008, dw, h - 0.23, 0.018, tint, 'oak')
-      box(cx, 0.48, d * 0.5 + 0.003, dw - 0.07, h - 0.31, 0.006, '#dfc59e', 'cloth')
+      box(cx, 0.48, d * 0.5 + 0.003, dw - 0.07, h - 0.31, 0.006, '#dfc59e', 'rattan')
       mesh(new T.SphereGeometry(0.011, 12, 10), '#b8945d', cx + (i <= 0 ? dw * 0.36 : -dw * 0.36), 0.5, d * 0.5 + 0.016, 'painted', 0.25, 0.84)
     }
   } else if (k === 'magazineRack') {
@@ -823,11 +927,11 @@ export function decorModel(f: Item, detail: boolean) {
       }
     }
   } else if (k === 'ceramicVaseSet') {
-    const tray = mesh(new T.CylinderGeometry(0.12, 0.115, 0.018, segments), '#d7cbb9', 0, 0.009, 0, 'china', 0.44)
+    const tray = mesh(new T.CylinderGeometry(0.12, 0.115, 0.018, segments), '#d7cbb9', 0, 0.009, 0, 'stone', 0.44)
     tray.scale.set(1.55, 1, 0.96)
-    const donut = mesh(new T.TorusGeometry(0.058, 0.028, 18, 36), tint, -0.075, 0.095, 0.01, 'china', 0.24)
+    const donut = mesh(new T.TorusGeometry(0.058, 0.028, 18, 36), tint, -0.075, 0.095, 0.01, 'china', 0.2)
     donut.scale.set(0.95, 1.18, 0.72)
-    mesh(new T.CylinderGeometry(0.018, 0.022, 0.042, 20), tint, -0.075, 0.175, 0.01, 'china', 0.24)
+    mesh(new T.CylinderGeometry(0.018, 0.022, 0.042, 20), tint, -0.075, 0.175, 0.01, 'china', 0.2)
     const tallProf = [
       [0, 0.018],
       [0.042, 0.018],
@@ -837,7 +941,7 @@ export function decorModel(f: Item, detail: boolean) {
       [0.028, 0.255],
       [0.021, 0.255],
     ]
-    mesh(new T.LatheGeometry(tallProf.map(([x, y]) => new T.Vector2(x, y)), segments), '#dfd5c5', 0.065, 0, -0.02, 'china', 0.28)
+    mesh(new T.LatheGeometry(tallProf.map(([x, y]) => new T.Vector2(x, y)), segments), '#dfd5c5', 0.065, 0, -0.02, 'china', 0.22)
     for (let s = 0; s < 3; s++) {
       const tip = new V(0.065 + (s - 1) * 0.035, 0.33 - s * 0.012, -0.02 + (s - 1) * 0.02)
       branch([new V(0.065, 0.22, -0.02), tip], 0.0022, '#9a7e5c')
@@ -853,23 +957,23 @@ export function decorModel(f: Item, detail: boolean) {
     for (const sx of [-0.66, 0.66])
       for (const sz of [-0.28, 0.28])
         mesh(new T.CylinderGeometry(0.032, 0.026, 0.1, 18), '#8c6745', sx, 0.05, sz, 'oak', 0.44)
-    box(0, 0.15, 0, w - 0.04, 0.1, d - 0.04, '#dfd6c7', 'cloth')
-    box(0, 0.3, 0.02, w, 0.21, d - 0.02, tint, 'cloth')
-    box(-0.26, 0.54, -d * 0.5 + 0.11, w * 0.64, 0.34, 0.2, tint, 'cloth')
-    const arm = mesh(new T.CylinderGeometry(0.085, 0.085, d * 0.68, 24), '#ded5c5', -w * 0.5 + 0.14, 0.46, 0.04, 'cloth', 0.9)
+    box(0, 0.15, 0, w - 0.04, 0.1, d - 0.04, '#dfd6c7', 'cloth', undefined, 0.024)
+    cushion(0, 0.3, 0.02, w, 0.21, d - 0.02, tint, 0.065, 'seat')
+    cushion(-0.26, 0.54, -d * 0.5 + 0.11, w * 0.64, 0.34, 0.2, tint, 0.065, 'back')
+    const arm = mesh(new T.CylinderGeometry(0.085, 0.085, d * 0.68, 28), '#ded5c5', -w * 0.5 + 0.14, 0.46, 0.04, 'cloth', 0.88)
     arm.rotation.x = pi / 2
-    box(0.32, 0.47, -0.14, 0.38, 0.14, 0.26, '#d6cab8', 'cloth')
+    cushion(0.32, 0.47, -0.14, 0.38, 0.14, 0.26, '#d6cab8', 0.048, 'seat')
   } else if (k === 'wishboneChair') {
     const oak = tint
     for (const sx of [-0.21, 0.21]) {
-      const front = mesh(new T.CylinderGeometry(0.017, 0.012, 0.43, 16), oak, sx, 0.215, 0.18, 'oak', 0.4)
+      const front = mesh(new T.CylinderGeometry(0.017, 0.012, 0.43, 18), oak, sx, 0.215, 0.18, 'oak', 0.4)
       front.rotation.z = -sx * 0.08
-      const rear = mesh(new T.CylinderGeometry(0.018, 0.013, 0.72, 16), oak, sx, 0.36, -0.18, 'oak', 0.4)
+      const rear = mesh(new T.CylinderGeometry(0.018, 0.013, 0.72, 18), oak, sx, 0.36, -0.18, 'oak', 0.4)
       rear.rotation.x = -0.05
     }
     for (const sx of [-0.2, 0.2]) box(sx, 0.18, 0, 0.02, 0.02, 0.36, oak, 'oak')
     for (const sz of [-0.17, 0.17]) box(0, 0.22, sz, 0.41, 0.02, 0.02, oak, 'oak')
-    box(0, 0.435, 0.01, 0.45, 0.036, 0.41, '#e3cfa9', 'cloth')
+    box(0, 0.435, 0.01, 0.45, 0.036, 0.41, '#e3cfa9', 'rattan', undefined, 0.012)
     const rail = new T.CatmullRomCurve3([
       new V(-0.24, 0.65, 0.08),
       new V(-0.25, 0.71, -0.08),
@@ -885,13 +989,13 @@ export function decorModel(f: Item, detail: boolean) {
   } else if (k === 'velvetBench') {
     const w = 1.05,
       d = 0.42
-    box(0, 0.035, 0, w - 0.14, 0.07, d - 0.1, '#b8945c', 'painted', 0.82)
-    box(0, 0.24, 0, w - 0.16, 0.34, d, tint, 'cloth')
+    box(0, 0.035, 0, w - 0.14, 0.07, d - 0.1, '#b8945c', 'painted', 0.84, 0.012)
+    cushion(0, 0.24, 0, w - 0.16, 0.34, d, tint, 0.06, 'seat')
     for (const sx of [-1, 1])
-      mesh(new T.CylinderGeometry(d * 0.5, d * 0.5, 0.34, 28), tint, sx * (w * 0.5 - d * 0.5), 0.24, 0, 'cloth', 0.88)
+      mesh(new T.CylinderGeometry(d * 0.5, d * 0.5, 0.34, 32), tint, sx * (w * 0.5 - d * 0.5), 0.24, 0, 'cloth', 0.86)
     for (let i = 0; i < 6; i++) {
       const cx = -0.35 + i * 0.14
-      box(cx, 0.415, 0, 0.125, 0.045, d - 0.04, tint, 'cloth')
+      cushion(cx, 0.415, 0, 0.128, 0.048, d - 0.04, tint, 0.02, 'seat')
     }
   } else if (k === 'roundDining') {
     mesh(new T.CylinderGeometry(0.28, 0.295, 0.024, segments), tint, 0, 0.012, 0, 'china', 0.36)
@@ -983,6 +1087,7 @@ export function decorModel(f: Item, detail: boolean) {
       mesh(new T.CylinderGeometry(0.0025, 0.0025, 0.31, 10), '#3a3d44', sx, 0.19, 0, 'painted', 0.4, 0.6)
     box(0, 0.032, 0, w, 0.036, 0.056, tint, 'oak')
     const strip = box(0, 0.009, 0, w - 0.03, 0.014, 0.042, '#fff7e5', 'china')
+    strip.material = strip.material.clone()
     strip.material.emissive = new T.Color('#ffe2a8')
     strip.material.emissiveIntensity = 0.92
   } else if (k === 'pleatedLamp') {
@@ -1010,13 +1115,8 @@ export function decorModel(f: Item, detail: boolean) {
       }
     }
     shadeGeo.computeVertexNormals()
-    const shade = mesh(shadeGeo, tint, 0, 0.375, 0, 'cloth', 0.78)
-    shade.material.side = T.DoubleSide
-    shade.material.emissive = new T.Color('#ffe3ac')
-    shade.material.emissiveIntensity = 0.24
-    const bulb = mesh(new T.SphereGeometry(0.04, 16, 12), '#fff5dc', 0, 0.34, 0, 'painted', 0.2)
-    bulb.material.emissive = new T.Color('#ffe4ad')
-    bulb.material.emissiveIntensity = 0.9
+    glowMesh(shadeGeo, tint, '#ffe3ac', 0.24, 0, 0.375, 0, 'cloth', 0.78, true)
+    glowMesh(new T.SphereGeometry(0.04, 16, 12), '#fff5dc', '#ffe4ad', 0.9, 0, 0.34, 0, 'painted', 0.2)
     mesh(new T.SphereGeometry(0.012, 14, 10), '#b9955d', 0, 0.472, 0, 'painted', 0.25, 0.84)
   } else if (k === 'wallClock') {
     const r = 0.19
@@ -1049,8 +1149,8 @@ export function decorModel(f: Item, detail: boolean) {
       g.rotateX(pi / 2)
       return g
     }
-    mesh(makePad(0.66, 0.46, 0.008), tint, 0, 0.01, 0, 'cloth', 0.94)
-    mesh(makePad(0.49, 0.33, 0.006), '#efe9de', 0.05, 0.014, -0.02, 'cloth', 0.92)
+    mesh(makePad(0.66, 0.46, 0.008), tint, 0, 0.01, 0, 'rug', 0.94)
+    mesh(makePad(0.49, 0.33, 0.006), '#efe9de', 0.05, 0.014, -0.02, 'rug', 0.92)
   } else {
     // fireplaceConsole
     const w = 1.2,
@@ -1076,6 +1176,7 @@ export function decorModel(f: Item, detail: boolean) {
       log.rotation.y = rot
     }
     const ember = box(0, 0.085, 0.01, 0.28, 0.03, 0.14, '#ff9d47', 'painted')
+    ember.material = ember.material.clone()
     ember.material.emissive = new T.Color('#ff7b29')
     ember.material.emissiveIntensity = 0.95
   }
@@ -1086,9 +1187,11 @@ export function decorModel(f: Item, detail: boolean) {
       if (!(child instanceof T.Mesh) || child.userData.studioMaterial === 'furniture-glass') continue
       const key = [
         child.userData.studioMaterial,
+        child.userData.pbrSurface,
         child.material.color.getHex(),
         child.material.roughness.toFixed(2),
         child.material.metalness.toFixed(2),
+        child.material.emissive.getHex(),
       ].join('/')
       if (!batches.has(key)) batches.set(key, [])
       batches.get(key)!.push(child)

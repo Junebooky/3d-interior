@@ -433,3 +433,373 @@ export function materialSwatch(kind:'wallpaper'|'tile',variant:string,color:stri
   for(let y=0;y<184;y+=h)for(let x=0;x<288;x+=w)ctx.drawImage(source,x,y,w,h)
   return canvas.toDataURL('image/png')
 }
+
+export type FurnitureSurface =
+  | 'oak'
+  | 'cloth'
+  | 'rug'
+  | 'leather'
+  | 'china'
+  | 'stone'
+  | 'rattan'
+  | 'foliage'
+  | 'metal'
+  | 'painted'
+  | 'furniture-glass'
+  | 'mirror'
+  | 'screen'
+
+type SharedSurfaceMaps = {
+  map?: T.Texture
+  bumpMap?: T.Texture
+  bumpScale: number
+}
+
+const sharedSurfaceCache = new Map<string, SharedSurfaceMaps>()
+const sharedShadowCache = new Map<boolean, T.Texture>()
+
+function sharedTex(canvas: HTMLCanvasElement, srgb: boolean, rx: number, ry: number) {
+  const tex = new T.CanvasTexture(canvas)
+  tex.wrapS = T.RepeatWrapping
+  tex.wrapT = T.RepeatWrapping
+  tex.repeat.set(rx, ry)
+  tex.anisotropy = 4
+  if (srgb) tex.colorSpace = T.SRGBColorSpace
+  tex.userData.shared = true
+  tex.needsUpdate = true
+  return tex
+}
+
+function getSharedSurfaceMaps(surface: FurnitureSurface): SharedSurfaceMaps | undefined {
+  if (typeof document === 'undefined') return undefined
+  if (sharedSurfaceCache.has(surface)) return sharedSurfaceCache.get(surface)!
+
+  let res: SharedSurfaceMaps = { bumpScale: 0 }
+  if (surface === 'oak') {
+    const S = 256
+    const mapC = makeCanvas(S, S)
+    const bumpC = makeCanvas(S, S)
+    const mc = mapC.getContext('2d')!
+    const bc = bumpC.getContext('2d')!
+    const rand = seeded(811)
+    mc.fillStyle = '#fcfbfa'
+    mc.fillRect(0, 0, S, S)
+    bc.fillStyle = '#808080'
+    bc.fillRect(0, 0, S, S)
+    for (let y = 0; y < S; y++) {
+      const wave = Math.sin((y / S) * Math.PI * 10) * 0.5 + Math.sin((y / S) * Math.PI * 26 + 1.1) * 0.3
+      const v = Math.round(247 + wave * 8 + (rand() - 0.5) * 6)
+      mc.fillStyle = `rgb(${v},${Math.max(228, v - 3)},${Math.max(220, v - 7)})`
+      mc.fillRect(0, y, S, 1)
+      const bv = Math.round(128 + wave * 20)
+      bc.fillStyle = `rgb(${bv},${bv},${bv})`
+      bc.fillRect(0, y, S, 1)
+    }
+    for (let i = 0; i < 620; i++) {
+      const x = rand() * S
+      const y = rand() * S
+      const len = 18 + rand() * 72
+      const dark = rand() > 0.38
+      mc.fillStyle = dark ? 'rgba(95,62,32,0.065)' : 'rgba(255,255,255,0.07)'
+      mc.fillRect(x, y, len, 1.2)
+      bc.fillStyle = dark ? 'rgba(62,62,62,0.45)' : 'rgba(195,195,195,0.35)'
+      bc.fillRect(x, y, len, 1.2)
+    }
+    res = { map: sharedTex(mapC, true, 2.2, 2.2), bumpMap: sharedTex(bumpC, false, 2.2, 2.2), bumpScale: 0.0032 }
+  } else if (surface === 'cloth' || surface === 'rug') {
+    const S = 128
+    const isRugSurf = surface === 'rug'
+    const mapC = makeCanvas(S, S)
+    const bumpC = makeCanvas(S, S)
+    const mc = mapC.getContext('2d')!
+    const bc = bumpC.getContext('2d')!
+    const rand = seeded(isRugSurf ? 1907 : 1201)
+    mc.fillStyle = '#fafafa'
+    mc.fillRect(0, 0, S, S)
+    bc.fillStyle = '#808080'
+    bc.fillRect(0, 0, S, S)
+    const step = isRugSurf ? 4 : 3
+    for (let y = 0; y < S; y += step) {
+      for (let x = 0; x < S; x += step) {
+        const cross = ((x / step + y / step) & 1) === 0
+        const jitter = (rand() - 0.5) * (isRugSurf ? 20 : 12)
+        const mv = Math.max(222, Math.min(255, Math.round((cross ? 252 : 242) + jitter * 0.5)))
+        mc.fillStyle = `rgb(${mv},${mv},${mv})`
+        mc.fillRect(x, y, step, step)
+        const bv = Math.max(55, Math.min(210, Math.round((cross ? 156 : 102) + jitter * 1.4)))
+        bc.fillStyle = `rgb(${bv},${bv},${bv})`
+        bc.fillRect(x, y, step - 0.5, step - 0.5)
+      }
+    }
+    const rep = isRugSurf ? 14 : 9
+    res = {
+      map: sharedTex(mapC, true, rep, rep),
+      bumpMap: sharedTex(bumpC, false, rep, rep),
+      bumpScale: isRugSurf ? 0.0075 : 0.0038,
+    }
+  } else if (surface === 'leather') {
+    const S = 128
+    const bumpC = makeCanvas(S, S)
+    const bc = bumpC.getContext('2d')!
+    const rand = seeded(3301)
+    bc.fillStyle = '#7c7c7c'
+    bc.fillRect(0, 0, S, S)
+    for (let i = 0; i < 1100; i++) {
+      const cx = rand() * S
+      const cy = rand() * S
+      const r = 1.3 + rand() * 2.3
+      const bv = Math.round(135 + rand() * 60)
+      bc.fillStyle = `rgba(${bv},${bv},${bv},0.65)`
+      bc.beginPath()
+      bc.arc(cx, cy, r, 0, Math.PI * 2)
+      bc.fill()
+    }
+    res = { bumpMap: sharedTex(bumpC, false, 8, 8), bumpScale: 0.0026 }
+  } else if (surface === 'rattan') {
+    const S = 128
+    const mapC = makeCanvas(S, S)
+    const bumpC = makeCanvas(S, S)
+    const mc = mapC.getContext('2d')!
+    const bc = bumpC.getContext('2d')!
+    mc.fillStyle = '#fcfaf5'
+    mc.fillRect(0, 0, S, S)
+    bc.fillStyle = '#9e9e9e'
+    bc.fillRect(0, 0, S, S)
+    const cell = 16
+    for (let y = 0; y < S; y += cell) {
+      for (let x = 0; x < S; x += cell) {
+        // Woven cane octagonal hole
+        mc.fillStyle = 'rgba(72,50,28,0.34)'
+        bc.fillStyle = '#303030'
+        mc.beginPath()
+        mc.arc(x + cell * 0.5, y + cell * 0.5, cell * 0.24, 0, Math.PI * 2)
+        mc.fill()
+        bc.beginPath()
+        bc.arc(x + cell * 0.5, y + cell * 0.5, cell * 0.25, 0, Math.PI * 2)
+        bc.fill()
+        mc.strokeStyle = 'rgba(255,250,238,0.45)'
+        mc.lineWidth = 2.2
+        mc.strokeRect(x + 1, y + 1, cell - 2, cell - 2)
+        bc.strokeStyle = '#dcdcdc'
+        bc.lineWidth = 2.4
+        bc.strokeRect(x + 1, y + 1, cell - 2, cell - 2)
+      }
+    }
+    res = { map: sharedTex(mapC, true, 5, 5), bumpMap: sharedTex(bumpC, false, 5, 5), bumpScale: 0.0055 }
+  } else if (surface === 'stone' || surface === 'china') {
+    const S = 128
+    const isStone = surface === 'stone'
+    const mapC = makeCanvas(S, S)
+    const bumpC = makeCanvas(S, S)
+    const mc = mapC.getContext('2d')!
+    const bc = bumpC.getContext('2d')!
+    const rand = seeded(isStone ? 5107 : 6203)
+    mc.fillStyle = '#fdfcfb'
+    mc.fillRect(0, 0, S, S)
+    bc.fillStyle = '#848484'
+    bc.fillRect(0, 0, S, S)
+    for (let i = 0; i < (isStone ? 280 : 120); i++) {
+      const x = rand() * S
+      const y = rand() * S
+      const w = isStone ? 4 + rand() * 22 : 1.5 + rand() * 2.2
+      const h = isStone ? 1.2 + rand() * 2.6 : 1.5 + rand() * 2.2
+      const dark = rand() > 0.35
+      mc.fillStyle = dark
+        ? `rgba(85,74,62,${isStone ? 0.085 : 0.03})`
+        : `rgba(255,255,255,${isStone ? 0.08 : 0.04})`
+      mc.fillRect(x, y, w, h)
+      bc.fillStyle = dark ? (isStone ? '#4c4c4c' : '#6e6e6e') : '#a6a6a6'
+      bc.fillRect(x, y, w, h)
+    }
+    res = {
+      map: sharedTex(mapC, true, 3, 3),
+      bumpMap: sharedTex(bumpC, false, 3, 3),
+      bumpScale: isStone ? 0.0045 : 0.0009,
+    }
+  } else if (surface === 'foliage') {
+    const S = 128
+    const bumpC = makeCanvas(S, S)
+    const bc = bumpC.getContext('2d')!
+    bc.fillStyle = '#7e7e7e'
+    bc.fillRect(0, 0, S, S)
+    bc.strokeStyle = '#bdbdbd'
+    bc.lineWidth = 2.4
+    bc.beginPath()
+    bc.moveTo(S * 0.5, 0)
+    bc.lineTo(S * 0.5, S)
+    bc.stroke()
+    bc.lineWidth = 1.4
+    for (let y = 10; y < S; y += 12) {
+      bc.beginPath()
+      bc.moveTo(S * 0.5, y)
+      bc.lineTo(8, Math.max(0, y - 16))
+      bc.moveTo(S * 0.5, y)
+      bc.lineTo(S - 8, Math.max(0, y - 16))
+      bc.stroke()
+    }
+    res = { bumpMap: sharedTex(bumpC, false, 1, 1), bumpScale: 0.0022 }
+  } else if (surface === 'metal') {
+    const S = 128
+    const bumpC = makeCanvas(S, S)
+    const bc = bumpC.getContext('2d')!
+    const rand = seeded(7717)
+    bc.fillStyle = '#808080'
+    bc.fillRect(0, 0, S, S)
+    for (let y = 0; y < S; y++) {
+      const bv = Math.round(118 + rand() * 20)
+      bc.fillStyle = `rgb(${bv},${bv},${bv})`
+      bc.fillRect(0, y, S, 1)
+    }
+    res = { bumpMap: sharedTex(bumpC, false, 4, 4), bumpScale: 0.0008 }
+  }
+
+  sharedSurfaceCache.set(surface, res)
+  return res
+}
+
+export function createFurniturePBRMaterial(
+  color: string,
+  surface: FurnitureSurface,
+  opts: {
+    roughness?: number
+    metalness?: number
+    opacity?: number
+    clearcoat?: number
+    sheen?: number
+    doubleSided?: boolean
+  } = {},
+): T.MeshStandardMaterial {
+  const glass = surface === 'furniture-glass'
+  const mirror = surface === 'mirror'
+  const screen = surface === 'screen'
+  const opacity = opts.opacity ?? (glass ? 0.25 : 1)
+  const transparent = glass || opacity < 1
+  const maps = getSharedSurfaceMaps(surface)
+
+  const defaultRoughness: Record<FurnitureSurface, number> = {
+    oak: 0.48,
+    cloth: 0.86,
+    rug: 0.92,
+    leather: 0.48,
+    china: 0.14,
+    stone: 0.46,
+    rattan: 0.64,
+    foliage: 0.26,
+    metal: 0.26,
+    painted: 0.4,
+    'furniture-glass': 0.05,
+    mirror: 0.02,
+    screen: 0.12,
+  }
+  const defaultMetalness: Record<FurnitureSurface, number> = {
+    oak: 0.02,
+    cloth: 0,
+    rug: 0,
+    leather: 0.03,
+    china: 0.02,
+    stone: 0.02,
+    rattan: 0.01,
+    foliage: 0.01,
+    metal: 0.82,
+    painted: 0.04,
+    'furniture-glass': 0.06,
+    mirror: 0.98,
+    screen: 0.22,
+  }
+  const roughness = opts.roughness ?? defaultRoughness[surface]
+  const metalness = opts.metalness ?? defaultMetalness[surface]
+
+  const clearcoat =
+    opts.clearcoat ??
+    (glass || mirror
+      ? 1
+      : surface === 'china' || screen
+        ? 0.88
+        : surface === 'foliage'
+          ? 0.34
+          : surface === 'leather'
+            ? 0.14
+            : 0)
+
+  const sheen =
+    opts.sheen ??
+    (surface === 'cloth'
+      ? 0.62
+      : surface === 'rug'
+        ? 0.5
+        : 0)
+
+  const envMapIntensity = mirror
+    ? 1.55
+    : glass
+      ? 1.38
+      : metalness > 0.45
+        ? 1.12
+        : surface === 'china' || screen
+          ? 0.92
+          : surface === 'oak' || surface === 'leather'
+            ? 0.45
+            : 0.26
+
+  const common: T.MeshStandardMaterialParameters = {
+    color,
+    ...(maps?.map ? { map: maps.map } : {}),
+    ...(maps?.bumpMap ? { bumpMap: maps.bumpMap, bumpScale: maps.bumpScale } : {}),
+    roughness,
+    metalness,
+    envMapIntensity,
+    transparent,
+    opacity,
+    depthWrite: !transparent,
+    ...(opts.doubleSided ? { side: T.DoubleSide } : {}),
+  }
+
+  if (clearcoat > 0 || sheen > 0) {
+    const clearcoatRoughness = glass || mirror ? 0.03 : surface === 'china' || screen ? 0.08 : 0.28
+    const sheenColor = sheen > 0 ? new T.Color(color).lerp(new T.Color('#ffffff'), 0.35) : undefined
+    return new T.MeshPhysicalMaterial({
+      ...common,
+      ...(clearcoat > 0 ? { clearcoat, clearcoatRoughness } : {}),
+      ...(sheen > 0 ? { sheen, sheenRoughness: 0.68, sheenColor } : {}),
+    })
+  }
+  return new T.MeshStandardMaterial(common)
+}
+
+export function createContactShadowTexture(round: boolean): T.Texture | undefined {
+  if (typeof document === 'undefined') return undefined
+  if (sharedShadowCache.has(round)) return sharedShadowCache.get(round)!
+  const S = 128
+  const c = makeCanvas(S, S)
+  const ctx = c.getContext('2d')!
+  ctx.clearRect(0, 0, S, S)
+  if (round) {
+    const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.08, S / 2, S / 2, S * 0.48)
+    g.addColorStop(0, 'rgba(36, 26, 16, 0.44)')
+    g.addColorStop(0.52, 'rgba(38, 28, 18, 0.22)')
+    g.addColorStop(0.82, 'rgba(42, 31, 20, 0.06)')
+    g.addColorStop(1, 'rgba(42, 31, 20, 0)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, S, S)
+  } else {
+    for (const [inset, blur, alpha] of [
+      [22, 18, 0.22],
+      [17, 11, 0.17],
+      [14, 6, 0.11],
+    ] as const) {
+      ctx.save()
+      ctx.shadowColor = `rgba(34, 24, 15, ${alpha})`
+      ctx.shadowBlur = blur
+      ctx.fillStyle = `rgba(34, 24, 15, ${alpha * 0.85})`
+      ctx.beginPath()
+      ctx.roundRect(inset, inset, S - inset * 2, S - inset * 2, 18)
+      ctx.fill()
+      ctx.restore()
+    }
+  }
+  const tex = new T.CanvasTexture(c)
+  tex.userData.shared = true
+  tex.needsUpdate = true
+  sharedShadowCache.set(round, tex)
+  return tex
+}

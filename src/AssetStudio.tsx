@@ -2,6 +2,7 @@ import { resolveLink } from './product-links.ts'
 import { analyze, suggest } from './analysis.ts'
 import { useState, useEffect, useRef } from 'react'
 import * as T from 'three'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { catalog, type Kind } from './project.ts'
 import {
   draft,
@@ -19,11 +20,25 @@ import './asset.css'
 function Preview({ value }: { value: Asset }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const renderer = useRef<T.WebGLRenderer | null>(null)
+  const envRT = useRef<T.WebGLRenderTarget | null>(null)
   useEffect(() => {
     const r = new T.WebGLRenderer({ canvas: ref.current!, antialias: true })
+    r.setPixelRatio(Math.min(devicePixelRatio, 2))
+    r.toneMapping = T.NeutralToneMapping
+    r.toneMappingExposure = 0.94
+    r.outputColorSpace = T.SRGBColorSpace
+    try {
+      const pmrem = new T.PMREMGenerator(r)
+      envRT.current = pmrem.fromScene(new RoomEnvironment(), 0.04)
+      pmrem.dispose()
+    } catch {
+      // Headless fallback
+    }
     renderer.current = r
     r.setSize(480, 260, false)
     return () => {
+      envRT.current?.dispose()
+      envRT.current = null
       r.dispose()
       r.forceContextLoss()
       renderer.current = null
@@ -32,7 +47,11 @@ function Preview({ value }: { value: Asset }) {
   useEffect(() => {
     const r = renderer.current!
     const scene = new T.Scene()
-    scene.background = new T.Color(0xf2f3f5)
+    scene.background = new T.Color(0xf3f1ec)
+    if (envRT.current) {
+      scene.environment = envRT.current.texture
+      scene.environmentIntensity = 0.36
+    }
     const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.001, 200)
     const obj = furniture({
       ...instantiate(draft(value.kind)),
@@ -51,9 +70,11 @@ function Preview({ value }: { value: Asset }) {
     camera.position.set(35, 25, 55)
     camera.lookAt(0, 0, 0)
     camera.updateProjectionMatrix()
-    const light = new T.DirectionalLight(0xffffff, 2)
-    light.position.set(3, 6, 4)
-    scene.add(obj, light, new T.HemisphereLight(0xffffff, 0xd3d6dd, 1.7))
+    const keyLight = new T.DirectionalLight(0xfffaf0, 1.95)
+    keyLight.position.set(4, 7, 5)
+    const rimLight = new T.DirectionalLight(0xeef4ff, 0.55)
+    rimLight.position.set(-5, 3, -4)
+    scene.add(obj, keyLight, rimLight, new T.HemisphereLight(0xffffff, 0xc7baa8, 1.15))
     r.render(scene, camera)
     return () => dispose(obj)
   }, [value.kind, value.w, value.h, value.d, value.color])

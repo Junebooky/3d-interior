@@ -80,7 +80,7 @@ export class View {
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
   walk = new T.PerspectiveCamera(68, 1, 0.025, 70)
   sun = new T.DirectionalLight(0xfff8ec, 2)
-  hemi = new T.HemisphereLight(0xffffff, 0xede3d5, 1.9)
+  hemi = new T.HemisphereLight(0xffffff, 0xcabca9, 1.7)
   camera: T.Camera = this.ortho
   state!: ViewState
   house = new T.Group()
@@ -194,22 +194,28 @@ export class View {
       this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
       pmrem.dispose()
       this.scene.environment = this.envRT.texture
-      this.scene.environmentIntensity = 0.18
+      this.scene.environmentIntensity = 0.34
     } catch {
       // Fallback gracefully when headless context omits float/PMREM extensions.
     }
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(2048, 2048)
+    const gl = this.renderer.getContext()
+    const dbg = gl?.getExtension?.('WEBGL_debug_renderer_info')
+    const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : ''
+    const software = /swiftshader|llvmpipe|software/i.test(gpu)
+    const shadowRes = software ? 1024 : Math.min(3072, this.renderer.capabilities.maxTextureSize || 2048)
+    this.sun.shadow.mapSize.set(shadowRes, shadowRes)
+    this.sun.shadow.radius = software ? 1 : 1.8
     Object.assign(this.sun.shadow.camera, {
-      left: -10,
-      right: 10,
-      top: 10,
-      bottom: -10,
+      left: -8.2,
+      right: 8.2,
+      top: 8.2,
+      bottom: -8.2,
       near: 1,
-      far: 45,
+      far: 42,
     })
-    this.sun.shadow.bias = -0.00035
-    this.sun.shadow.normalBias = 0.018
+    this.sun.shadow.bias = -0.00025
+    this.sun.shadow.normalBias = 0.014
     this.scene.add(this.hemi, this.sun, this.sun.target, this.residentsSim.group)
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(host)
@@ -653,10 +659,10 @@ export class View {
         Math.sin(theta)*Math.cos(altitude), Math.sin(altitude), -Math.cos(theta)*Math.cos(altitude)
       ).multiplyScalar(16))
       this.sun.color.set(preset.tint)
-      this.sun.intensity=1.25*st.light*preset.beam
+      this.sun.intensity=1.42*st.light*preset.beam
       this.hemi.color.set(preset.tint).lerp(new T.Color(preset.bulb),preset.ceiling*0.55)
-      this.hemi.intensity=(mode==='walk'?1.55:1.28)*st.light*(preset.sky+0.32*preset.ceiling)
-      this.scene.environmentIntensity=st.photoreal===false?0:0.18*preset.sky
+      this.hemi.intensity=(mode==='walk'?1.42:1.08)*st.light*(preset.sky+0.32*preset.ceiling)
+      this.scene.environmentIntensity=st.photoreal===false?0:0.34*preset.sky
       for(const child of lights.children){
         if(child instanceof T.PointLight){
           child.color.set(preset.bulb)
@@ -670,9 +676,9 @@ export class View {
     if (lampLevel > 0) sunCol.lerp(new T.Color(0x47546b), lampLevel * 0.78)
     this.sun.color.copy(sunCol)
     this.hemi.color.copy(sunCol)
-    this.hemi.intensity = (mode === 'walk' ? 1.55 : 1.28) * st.light * (1 - 0.78 * lampLevel)
-    this.sun.intensity = 1.25 * st.light * (1 - 0.86 * lampLevel)
-    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.18 * (1 - 0.72 * lampLevel)
+    this.hemi.intensity = (mode === 'walk' ? 1.42 : 1.08) * st.light * (1 - 0.78 * lampLevel)
+    this.sun.intensity = 1.44 * st.light * (1 - 0.86 * lampLevel)
+    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.34 * (1 - 0.72 * lampLevel)
     const warmLightCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), st.warm)
     for (const child of lights.children) {
       if (child instanceof T.PointLight) {
