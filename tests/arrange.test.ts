@@ -65,7 +65,11 @@ test('newly added furniture stages outside the building footprint with zero over
     const staged: typeof items = []
     for (const [kind] of catalog.slice(0, 24)) {
       const next = stageOutside(create(kind), items, h)
-      assert.equal(isOutside(next, h), true, `${kind} should be strictly outside building (mirrored=${mirrored})`)
+      assert.equal(
+        isOutside(next, h),
+        true,
+        `${kind} should be strictly outside building (mirrored=${mirrored})`,
+      )
       for (const prev of staged) {
         assert.equal(intersects(next, prev), false, `${kind} overlapped ${prev.kind}`)
       }
@@ -73,4 +77,60 @@ test('newly added furniture stages outside the building footprint with zero over
       items.push(next)
     }
   }
+})
+
+import { fit, replacement, type SnapLine } from '../src/arrange.ts'
+test('centre, symmetric gaps, axis pin and temporary snap bypass', () => {
+  const h = { ...build(), solid: [] }
+  const f = { ...create('chair'), x: 1020, y: 1000, a: 0, w: 400, d: 400 }
+  const b = { ...f, id: 'other', x: 1000, y: 1700, w: 700 }
+  const lines: SnapLine[] = []
+  assert.equal(align(f, [b], 1, h, true, lines).x, 1000)
+  assert.equal(lines[0].label, '중심')
+  assert.equal(align(f, [b], 1, h, true, [], 'x').x, 1020)
+  assert.equal(align(f, [b], 1, h, false).x, 1020)
+  const pair = [
+    { ...f, id: 'l', x: 350 },
+    { ...f, id: 'r', x: 1650 },
+  ]
+  assert.equal(align(f, pair, 1, h, true, lines).x, 1000)
+  assert.ok(lines.some((l) => l.label === '양쪽 250 mm'))
+})
+test('corner alignment, rotation limit, replacement anchoring and original identity', () => {
+  const h = {
+    ...build(),
+    solid: [
+      { id: 'wall', x: 0, y: 900, a: 0, w: 100, d: 2000 },
+      { id: 'wall2', x: 900, y: 0, a: 0, w: 2000, d: 100 },
+    ],
+  }
+  const f = {
+    ...create('chair'),
+    x: 270,
+    y: 280,
+    w: 400,
+    d: 400,
+    a: 4,
+    groupId: 'set',
+    flipped: true,
+    z: 20,
+    model: 'original',
+  }
+  const flush = align(f, [], 1, h, true)
+  assert.deepEqual([flush.x, flush.y, flush.a], [250, 250, 0])
+  assert.equal(align({ ...f, a: 10 }, [], 1, h, true).a, 10)
+  const next = replacement({ ...flush, a: 90 }, create('table'), h)
+  assert.deepEqual(
+    [next.x, next.y, next.a, next.id, next.groupId, next.flipped, next.z, next.model],
+    [325, 580, 90, f.id, 'set', true, 20, undefined],
+  )
+  assert.equal(replacement(flush, create('table'), h, true).x, 250)
+  assert.equal(f.model, 'original')
+})
+test('reject collisions and outside, ignore self for same-id swaps', () => {
+  const h = build()
+  const model = { ...create('chair'), x: 7250, y: 6200 }
+  assert.equal(fit(model, [model], h).blocked, false)
+  assert.equal(fit(model, [{ ...model, id: 'other' }], h).blocked, true)
+  assert.equal(fit({ ...model, x: -3000 }, [], h).blocked, true)
 })

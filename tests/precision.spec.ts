@@ -1,0 +1,32 @@
+import { test, expect } from '@playwright/test'
+test('preview placement and swap, cancel, commit and undo', async ({ page: p }) => {
+  const errors: string[] = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.route('https://*.supabase.co/**', (r) => r.fulfill({ json: [] }))
+  const btn = (name: string) => p.getByRole('button', { name, exact: true }).first()
+  await p.goto('/?showcase=0')
+  await btn('2D 평면').click()
+  await btn('가구').click()
+  await btn('배치 미리보기 꺼짐').click()
+  await p.locator('.catalog button').filter({ hasText: '패브릭 소파' }).first().click()
+  await btn('가능 위치').click()
+  await btn('배치 확정').click()
+  const width = p.getByLabel('가로', { exact: true })
+  await expect(width).toHaveValue('2800')
+  await btn('X 고정').click()
+  await expect(btn('X 고정')).toHaveAttribute('aria-pressed', 'true')
+  const x = p.getByLabel('중심 X', { exact: true })
+  const before = await x.inputValue()
+  await p.keyboard.press('ArrowRight')
+  await expect(x).toHaveValue(before)
+  for (const action of ['취소', '교체 확정']) {
+    await btn('교체').click()
+    await btn('전체').click()
+    await p.locator('.swapCards button').filter({ hasText: '거실 테이블' }).first().click()
+    await btn(action).click()
+    await expect(width).toHaveValue(action === '취소' ? '2800' : '1060')
+  }
+  await p.keyboard.press('Control+z')
+  await expect(width).toHaveValue('2800')
+  expect(errors).toEqual([])
+})

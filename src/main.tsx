@@ -3,8 +3,9 @@ import { startTrial, acceptTrial, previewStep, undoPreview, type FinishTrial } f
 import {axes as normals,faces,wallSlide,type Face} from './focus.ts'
 import {roomList} from './map-data.ts'
 import {bathBounds} from './finishes.ts'
-import { align, clearance, isOutside, members, stageOutside, transform } from './arrange.ts'
-import { Lock, LockOpen, EyeOff, FlipHorizontal2, Group } from 'lucide-react'
+import {Swap} from './Swap.tsx'
+import { fit, replacement, type SnapLine, align, clearance, isOutside, members, stageOutside, transform } from './arrange.ts'
+import { ArrowLeftRight, Lock, LockOpen, EyeOff, FlipHorizontal2, Group } from 'lucide-react'
 import { LightingPanel } from './LightingPanel.tsx'
 import { times } from './lighting.ts'
 import {useStudioCloud} from './StudioCloud.tsx'
@@ -322,7 +323,95 @@ function App({ start, problem }: { start: Project; problem: string }) {
   useEffect(()=>previewLight(undefined),[layout,tool])
   const lightTrial=tool==='light' && lighting ? {...layout,style:lighting} : undefined
   const stylePreview=useMemo(()=>tool==='styling'&&trial?styledLayout(layout,trial.palette,trial.scope):undefined,[trial,layout,tool])
-  const proposed=lightTrial??stylePreview
+  const [fixed, fix] = useState<'x' | 'y'>()
+  const [lines, showLines] = useState<SnapLine[]>([])
+  const [ghost, enableGhost] = useState(false)
+  const [center, setCenter] = useState(false)
+  const [draftItem, setItem] = useState<{
+    base: Project
+    type: 'swap' | 'add'
+    model?: Item
+    asset?: Asset
+  }>()
+  const staging =
+    draftItem?.base === project &&
+    mode !== 'walk' &&
+    face === undefined &&
+    (draftItem.type === 'swap' ? tool === 'detail' && f && !locked : tool === 'lib')
+      ? draftItem
+      : undefined
+  const swapping = staging?.type === 'swap'
+  const pending = staging?.type === 'add' ? staging.model : undefined
+  const candidate = useMemo(
+    () =>
+      pending ??
+      (swapping && f && staging.model ? replacement(f, staging.model, house, center) : undefined),
+    [pending, swapping, f, staging, house, center],
+  )
+  const fitStatus = candidate ? fit(candidate, items, house) : undefined
+  const proposed = useMemo(
+    () =>
+      candidate
+        ? {
+            ...layout,
+            items: pending
+              ? [...items, candidate]
+              : items.map((i) => (i.id === candidate.id ? candidate : i)),
+          }
+        : (lightTrial ?? stylePreview),
+    [candidate, layout, pending, items, lightTrial, stylePreview],
+  )
+  const [mapOn, toggleMap] = useState(false)
+  useEffect(() => {
+    fix(undefined)
+    toggleMap(false)
+    showLines([])
+  }, [selected, tool, focus, face])
+  useEffect(() => {
+    if (!staging) setItem(undefined)
+  }, [staging])
+  const target = pending ?? f
+  const zone = room ?? house.rooms.find((r) => target && inside(target, r))
+  const sample = useMemo(
+    () => (mapOn && mode === '2D' && zone && target && !swapping ? { zone, target, items } : undefined),
+    [mapOn, mode, zone, target, swapping, items],
+  )
+  const dots = useMemo(() => {
+    if (!sample || drag.current?.moved) return []
+    const { zone: r, target: t } = sample
+    const points: Point[] = []
+    const step = Math.max(250, Math.ceil(Math.sqrt((r.w * r.d) / 220)))
+    for (let x = r.x - r.w / 2 + step / 2; x < r.x + r.w / 2; x += step)
+      for (let y = r.y - r.d / 2 + step / 2; y < r.y + r.d / 2; y += step)
+        if (!fit({ ...t, x, y }, sample.items, house).issues.length) points.push({ x, y })
+    return points
+  }, [sample, house, lines])
+  function startSwap() {
+    setCenter(false)
+    setGapTag(undefined)
+    setItem({ base: project, type: 'swap' })
+  }
+  function cancelItem() {
+    setItem(undefined)
+    showLines([])
+    toggleMap(false)
+  }
+  function applyItem() {
+    if (!candidate || !proposed || !staging || fitStatus?.blocked) return
+    const next = revise({ items: proposed.items })
+    if (staging.asset) next.assets = [staging.asset, ...(project.assets ?? [])]
+    cancelItem()
+    commit(next)
+    choose(candidate.id)
+    if (pending) ceiling(false)
+  }
+  function positionItem(p: Point, alt: boolean) {
+    if (!pending || !staging) return
+    const guides: SnapLine[] = []
+    const model = align({ ...pending, x: p.x, y: p.y }, items, snapSize, house, stick && !alt, guides)
+    showLines(guides)
+    setItem({ ...staging, model })
+  }
   const info: ViewState = {
     house,
     mode,
@@ -332,7 +421,8 @@ function App({ start, problem }: { start: Project; problem: string }) {
     cut:face===undefined?cut:0,
     lid:room?false:lid,
     labels,
-    selected,
+    selected:pending?.id??selected,
+    snapLines:lines, dots, previewColor:fitStatus?.color,
     selection:picked,
     hidden:mode==='walk'?[]:room?[...hidden,...items.filter(i=>!inside(i,room)).map(i=>i.id)]:hidden,
     selectedBuiltIn,
@@ -387,6 +477,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     return ()=>window.removeEventListener('beforeunload',warn)
   },[preview,project])
   function clearSelection() {
+    cancelItem()
     setExtra([])
     setMulti(false)
     select('')
@@ -412,9 +503,14 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const nextZ = Math.max(0, Math.min(maxZ, itemZ(item) + delta))
     edit({ z: nextZ || undefined }, item.id)
   }
+  function moveSelection(item: Item, x: number, y: number) {
+    const pin = batch.length === 1 ? fixed : undefined
+    const next = { x: pin === 'x' ? item.x : x, y: pin === 'y' ? item.y : y }
+    if (next.x !== item.x || next.y !== item.y) edit(next, item.id)
+  }
   function shiftXY(item: Item, dir: number) {
     const v = view.current?.screenRight() ?? { x: 1, y: 0 }
-    edit({ x: Math.round(item.x + v.x * dir * 100), y: Math.round(item.y + v.y * dir * 100) }, item.id)
+    moveSelection(item, Math.round(item.x + v.x * dir * 100), Math.round(item.y + v.y * dir * 100))
   }
   function editBuiltIn(id: string, patch: Partial<BuiltInEdit>) {
     const prev = layout.builtIns ?? {}
@@ -504,6 +600,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
       next={...next,x:Math.round(point.x),y:Math.round(point.y)}
     } else if (p) next = align({ ...next, ...p },items,snapSize,house,stick)
     else next = stageOutside(next, items, house)
+    if(ghost&&face===undefined&&mode!=='walk'){
+      const point=p??room??house.rooms.find(r=>r.name==='거실')??house.rooms[0]
+      setItem({base:project,type:'add',model:align({...next,x:point.x,y:point.y},items,snapSize,house,stick),asset:register?asset:undefined})
+      ceiling(false)
+      return
+    }
     const placed=revise({ items: [...items, next] })
     if(register&&asset)placed.assets=[asset,...(project.assets??[])]
     commit(placed)
@@ -630,6 +732,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
       if (photos || targetField(e.target)) return
       const k = e.key.toLowerCase(),
         cmd = e.ctrlKey || e.metaKey
+      if(staging){
+        if(k==='escape')cancelItem()
+        if(cmd&&['s','d'].includes(k))e.preventDefault()
+        return
+      }
       if(preview && k==='escape'){cancelFinish();return}
       if(preview && cmd && (k==='s'||k==='d')){
         e.preventDefault()
@@ -680,7 +787,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             if(dx)edit(wallSlide(f,face,n*dx))
             return
           }
-          edit({ x: f.x + n * (right.x*dx-right.y*dy), y: f.y + n * (right.y*dx+right.x*dy) })
+          moveSelection(f,f.x + n * (right.x*dx-right.y*dy),f.y + n * (right.y*dx+right.x*dy))
         }
       } else if (activeBuiltIn) {
         if (['delete', 'backspace'].includes(k)) {
@@ -715,6 +822,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
       e.currentTarget.setPointerCapture(e.pointerId)
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touches.current.size > 1 || pinching.current) {
+        showLines([])
         pinching.current = true
         const pending = drag.current
         drag.current = null
@@ -731,9 +839,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const pan = e.button !== 0 || e.metaKey || e.ctrlKey || (e.shiftKey && tool !== 'meter')
     setPanKey(e.metaKey || e.ctrlKey)
     if (pan) setIsPanning(true)
-    const disabled = mode === 'walk' || pan || tool === 'meter' || tool === 'style' || tool==='styling'
+    const disabled = !!staging || mode === 'walk' || pan || tool === 'meter' || tool === 'style' || tool==='styling'
     const interactive =
-      !pan && tool !== 'meter' && tool !== 'style' && tool!=='styling' ? v.pickInteractive(start.x, start.y) : null
+      !staging && !pan && tool !== 'meter' && tool !== 'style' && tool!=='styling' ? v.pickInteractive(start.x, start.y) : null
     const itemId = disabled || interactive ? '' : v.pick(start.x, start.y)
     const item = items.find((f) => f.id === itemId)
     const hitBuiltIn = !disabled && !interactive && !item ? v.pickBuiltIn(start.x, start.y) : ''
@@ -787,6 +895,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     const p = { x: e.clientX, y: e.clientY }
     if (distance(p, g.start) < 4 && !g.moved) return
     g.moved = true
+    if(pending&&!g.pan){positionItem(v.ground(p.x,p.y),e.altKey);return}
     if (g.item) {
       const here = v.ground(p.x, p.y)
       const baseItems = g.base.layouts[g.base.active].items
@@ -801,14 +910,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
         if(moved)setProject(revise({items:moved},g.base))
         return
       }
+      const pin=moving.length===1&&g.item.id===selected?fixed:undefined
+      const guides:SnapLine[]=[]
       const next = align(
-        { ...g.item, x: g.item.x + here.x - g.ground.x, y: g.item.y + here.y - g.ground.y },
+        { ...g.item, x: pin==='x'?g.item.x:g.item.x + here.x - g.ground.x, y: pin==='y'?g.item.y:g.item.y + here.y - g.ground.y },
         baseItems.filter((i) => !moving.includes(i)),
         snapSize,
         house,
-        stick && !e.altKey,
+        stick && !e.altKey,guides,pin,moving.length===1,
       )
-      const moved = transform(baseItems, g.item, moving, { x: next.x, y: next.y })
+      showLines(guides)
+      const moved = transform(baseItems, g.item, moving, { x: next.x, y: next.y,a:next.a })
       if (moved) {
         if (!picked.includes(next.id)) {
           setExtra([])
@@ -860,9 +972,15 @@ function App({ start, problem }: { start: Project; problem: string }) {
     if (!v || !g || !e.isPrimary) return
     drag.current = null
     if (e.type === 'pointercancel') {
+      showLines([])
       if (g.item || g.builtIn) setProject(g.base)
       return
     }
+    if(staging){
+      if(pending&&!g.pan)positionItem(v.ground(e.clientX,e.clientY),e.altKey)
+      return
+    }
+    showLines([])
     if(!g.moved&&!g.pan&&f&&tool==='detail'&&mode!=='walk'&&!multi&&batch.length===1&&!locked){
       const bounds=e.currentTarget.getBoundingClientRect()
       const tag=v.gapTags.find(t=>Math.abs(e.clientX-bounds.left-t.x)<=18&&Math.abs(e.clientY-bounds.top-t.y)<=12)
@@ -951,7 +1069,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     compare(imgs)
   }
   const sync = useStudioCloud({
-    project, visible:tool==='files',touring:photos||!!preview,
+    project, visible:tool==='files',touring:photos||!!preview||!!staging,
     apply:p=>{
       setDraft(undefined)
       commit(p)
@@ -1051,7 +1169,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
-            if(preview)return
+            if(preview||staging)return
             const k = catalog.find((c) => c[0] === e.dataTransfer.getData('text/plain'))
             const product=project.assets?.find(a=>assetKey(a)===e.dataTransfer.getData('text/plain'))
             if(product&&view.current)add(product.kind,view.current.ground(e.clientX,e.clientY),product)
@@ -1109,7 +1227,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             <i />
             <button
               className={stick ? 'active' : ''}
-              title="벽 밀착 · 가구 앞선 맞춤 (Alt로 잠시 끄기)"
+              title="벽 밀착 · 평행 · 중심 · 끝선 · 균등 간격 (Alt로 잠시 끄기)"
               aria-pressed={stick}
               onClick={() => magnet(!stick)}
             >
@@ -1173,7 +1291,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           <button
             type="button"
             disabled={!!proposed||!!preview}
-            title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : decorJob.status || undefined}
+            title={staging?'먼저 가구를 확정하거나 취소하세요.':proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : decorJob.status || undefined}
             className={vrMode ? 'on' : ''}
             onClick={() => { setPhotoStation(undefined); setPhotos(true) }}
           >
@@ -1347,7 +1465,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             숨긴 가구 {hidden.length}개 표시
           </button>
         )}
-        {f &&
+        {f && !staging &&
           mode !== 'walk' &&
           (() => {
             const z = itemZ(f)
@@ -1420,6 +1538,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 >
                   <RotateCw />
                 </button>
+                {!multi&&tool==='detail'&&face===undefined&&<button title="가구 교체" disabled={locked} onClick={startSwap}><ArrowLeftRight/></button>}
                 <button title="복제" aria-label="선택 복제" onClick={duplicate}>
                   <Copy />
                 </button>
@@ -1483,7 +1602,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 title={layouts.length>=50?'시안은 최대 50개까지 저장할 수 있어요.':'원본을 유지하고 새 시안으로 저장'}>새 시안 저장</button>
               <button className="primary" onClick={()=>finish(false)} disabled={preview.current===project}>적용</button>
             </> : <>
-              <h2>{titles[tool]}</h2>
+              <h2>{swapping?'가구 교체':pending?'배치 미리보기':titles[tool]}</h2>
+              {tool==='detail'&&f&&!multi&&!staging&&mode!=='walk'&&face===undefined&&
+                <button className="swapStart" disabled={locked} onClick={startSwap}>교체</button>}
               {tool==='style'&&!renderError&&<button className="startFinish" disabled={sync.working} title={sync.working?'동기화가 끝나면 비교할 수 있어요.':'현재 마감으로 비교 시작'} onClick={()=>{
                 clearSelection()
                 setDraft(startTrial(project))
@@ -1524,8 +1645,28 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 }}
               />
             )}
-            {tool === 'lib' && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
-            {tool === 'detail' && f && (multi || f.groupId || locked) && (
+            {tool==='lib'&&!pending&&face===undefined&&<div className="fineRow">
+              <button aria-pressed={ghost} onClick={()=>enableGhost(!ghost)}>배치 미리보기 {ghost?'켜짐':'꺼짐'}</button>
+            </div>}
+            {swapping&&f&&<Swap original={f} house={house} items={items} assets={project.assets} center={center} onCenter={setCenter}
+              model={staging.model} pick={model=>setItem({...staging,model})}/>}
+            {pending&&staging&&<div className="fineRow"><span>도면을 눌러 위치를 지정하세요.</span>
+              <button onClick={()=>{showLines([]);setItem({...staging,model:{...pending,a:(pending.a+90)%360}})}}>90° 회전</button></div>}
+            {staging&&<div className="finePanel">
+              <div className="fineRow"><span style={{color:fitStatus?.color}}>{candidate?candidate.name+' · '+fitStatus?.label:'교체할 가구를 선택하세요'}</span>
+              <button onClick={cancelItem}>취소</button>
+              <button className="primary" disabled={!candidate||fitStatus?.blocked} onClick={applyItem}>{pending?'배치 확정':'교체 확정'}</button></div>
+              {fitStatus?.issues.join(' · ')}
+            </div>}
+            {!swapping&&face===undefined&&(pending||(tool==='detail'&&f&&!locked&&batch.length===1&&mode!=='walk'))&&
+              <div className="fineRow">
+                {!pending&&(['x','y'] as const).map(k=><button key={k} aria-pressed={fixed===k} title="드래그·방향키 이동 시 해당 좌표 유지"
+                  onClick={()=>fix(fixed===k?undefined:k)}>{k==='x'?'X':'Y'} 고정</button>)}
+                {mode==='2D'&&zone&&<button aria-pressed={mapOn} onClick={()=>toggleMap(!mapOn)}>가능 위치</button>}
+              </div>}
+            {sample&&<p>{zone?.name} · 초록 점은 간섭 없는 중심 위치 예시입니다.</p>}
+            {tool === 'lib' && !pending && <Library add={add} assets={project.assets??[]} save={assets=>commit({...project,assets})} place={(a,register)=>add(a.kind,undefined,a,register)} />}
+            {tool === 'detail' && f && !swapping && (multi || f.groupId || locked) && (
               <section className="batchPanel">
                 <strong>
                   {locked ? '위치 잠김 · ' : ''}
@@ -1566,7 +1707,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
                 )}
               </section>
             )}
-            {tool === 'detail' && f && (
+            {tool === 'detail' && f && !swapping && (
               <Detail
                 locked={locked}
                 combined={batch.length>1}

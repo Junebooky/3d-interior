@@ -1,5 +1,5 @@
 import {frame,axes,type Face} from './focus.ts'
-import { isOutside } from './arrange.ts'
+import { isOutside,type SnapLine } from './arrange.ts'
 import { lightingProfile } from './lighting.ts'
 import * as T from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -46,6 +46,9 @@ import { hasLampLight, hasSpeakerAudio, hasWasherDoors, isFridge, isRug, itemZ, 
 import { ResidentSim } from './residents.ts'
 import type { MapPose } from './map-data.ts'
 export type ViewState = {
+  snapLines?:SnapLine[]
+  dots?:Point[]
+  previewColor?:string
   house: House
   focus?: string
   face?: Face
@@ -1184,6 +1187,14 @@ export class View {
       }
       tag({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, text, color, 'white')
     }
+    for(const pt of this.state.dots??[]){
+      const v=this.project(pt)
+      ctx.beginPath()
+      ctx.arc(v.x,v.y,3,0,Math.PI*2)
+      ctx.fillStyle='#009367aa'
+      ctx.fill()
+    }
+    for(const line of this.state.snapLines??[])dims(line.p,line.q,line.label,'#087f74')
     for (const item of layout.items) {
       if(item.id!==selected && this.state.selection?.includes(item.id) && !this.state.hidden?.includes(item.id)){
         const outline=corners(item)
@@ -1245,7 +1256,7 @@ export class View {
     const f = layout.items.find((item) => item.id === selected)
     if (f) {
       const { issues, gaps } = inspect(f, layout.items, house),
-        color = issues.length ? red : blue
+        color = this.state.previewColor ?? (issues.length ? red : blue)
       const baseZ = itemZ(f)
       const polyAt = (pts: Point[], z: number, stroke: string, fill = '', dash = false) => {
         ctx.beginPath()

@@ -180,7 +180,7 @@ const iconMap: Record<Exclude<Kind,DecorKind>, typeof Box> = {
 }
 const furnitureCategories = ["화분·오브제","미술작품·거울","중문·파티션","소파","냉장고","침대","테이블·의자","책상·모니터","TV·오디오","옷장·수납장","세탁·건조","생활가전","조명","커튼·러그","생활용품","직접 만들기"] as const
 type FurnitureCategory = (typeof furnitureCategories)[number]
-const categoryByKind: Record<Kind, FurnitureCategory> = {
+export const categoryByKind: Record<Kind, FurnitureCategory> = {
   strelitzia:'화분·오브제', oliveTree:'화분·오브제', budVase:'화분·오브제', monstera:'화분·오브제', bonsaiPine:'화분·오브제',
   rubberTree:'화분·오브제', hangingPlanter:'화분·오브제', ceramicVaseSet:'화분·오브제',
   archPrint:'미술작품·거울', mistPrint:'미술작품·거울', haloMirror:'미술작품·거울', archMirror:'미술작품·거울', woodRelief:'미술작품·거울', wallClock:'미술작품·거울',

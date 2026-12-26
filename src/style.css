@@ -1301,3 +1301,21 @@ button.primary {
   .with-panel .focused :is(.variants,.residentsPill,.snap,.modes) { display: none; }
   .with-panel .focused .zooms { right: 3px; }
 }
+
+.fineRow, .swapCards {
+  display:flex; gap:6px; align-items:center; margin:8px 0;
+}
+.fineRow button,.swapCards button,.panelTitle .swapStart {
+  background:var(--soft); font-size:12px; min-height:34px; padding:8px 10px;
+}
+.fineRow button[aria-pressed=true],.swapCards button[aria-pressed=true],.panelTitle .swapStart {
+  background:#edf4ff; color:#1755cb; box-shadow:inset 0 0 0 1px #91baff;
+}
+.fineRow input {min-width:0; width:100%; border:1px solid var(--line); padding:8px; border-radius:9px}
+.swapCards {overflow-x:auto; scrollbar-width:thin; scroll-snap-type:x proximity; padding-bottom:5px; align-items:stretch}
+.swapCards button {flex-direction:column; align-items:start; scroll-snap-align:start; padding:12px}
+.swapCards b {display:flex; align-items:center; gap:6px}
+.swapCards img,.swapCards i {width:24px;height:24px;object-fit:cover;border-radius:6px;border:1px solid #0001}
+.fineRow .primary {background:var(--blue);color:white;margin-left:auto}
+.fineRow span {flex:1;min-width:0}
+.finePanel {border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:6px}
