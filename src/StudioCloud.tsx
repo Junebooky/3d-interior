@@ -240,7 +240,7 @@ export function useStudioCloud({
           : '클라우드 v' + remote
     : ''
   const tourOwner = phase === 'ready' ? owner : undefined
-  if (!visible) return { label, panel: null, tourOwner }
+  if (!visible) return { label, panel: null, tourOwner, working }
   const panel = (
     <section className="studioCloud">
       <h3>기기 간 동기화</h3>
@@ -513,5 +513,5 @@ export function useStudioCloud({
       <p role="status">{message}</p>
     </section>
   )
-  return { panel, label, tourOwner }
+  return { panel, label, tourOwner, working }
 }

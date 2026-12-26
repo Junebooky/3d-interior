@@ -50,6 +50,7 @@ export type ViewState = {
   focus?: string
   face?: Face
   layout: Layout
+  beforeFinish?: Layout
   mode: Mode
   cut: number
   lid: boolean
@@ -292,6 +293,12 @@ export class View {
       prev.dimensionGroup !== next.dimensionGroup
     )
       this.reset()
+    if (this.original && (prev.beforeFinish !== next.beforeFinish || prev.mode !== mode ||
+      prev.house !== h || prev.cut !== next.cut || prev.lid !== next.lid || rebuildCut)) {
+      dispose(this.original.root)
+      this.original = undefined
+    }
+    if (!next.beforeFinish) this.beforeRatio = 0
     const room=h.rooms.find(r=>r.id===next.focus)
     this.roomPlanes=[]
     if(room){
@@ -567,9 +574,62 @@ export class View {
     this.orient()
     this.request()
   }
-  applyLighting() {
+  private beforeRatio = 0
+  private original?: {root:T.Group; lights:T.Group; doors:ReturnType<typeof createDoors>}
+  compareFinishes(ratio:number) {
+    this.beforeRatio = clamp(ratio,0,1)
+    this.request()
+  }
+
+  // Both passes use the same camera, animated furniture, shadows and room clipping.
+  // Only the finish-dependent geometry is cached separately for the original.
+  private drawFinishes() {
+    const {beforeFinish,house,mode,cut,lid}=this.state
+    const width = Math.round(this.width*this.beforeRatio)
+    const renderer = this.renderer
+    if (!beforeFinish || !width || renderer.xr.isPresenting) {
+      renderer.render(this.scene,this.camera)
+      return
+    }
+    if (!this.original) {
+      const root = new T.Group()
+      const style=beforeFinish.style
+      const doors=createDoors(house,style,mode,cut,lid)
+      const lights=createInteriorLights(house,style,mode)
+      root.add(shell(house,style,mode,cut,lid,()=>this.request()),
+        createBathDetails(house,style,mode,cut,lid,()=>this.request()),lights,doors.group)
+      root.visible=false
+      this.scene.add(root)
+      this.original={root,lights,doors}
+    }
+    const {root,lights,doors}=this.original
+    const changed=[this.house,this.bathGroup,this.doorsGroup,this.interiorLightsGroup]
+    const previousScissor=renderer.getScissor(new T.Vector4())
+    const wasScissored=renderer.getScissorTest()
+    try {
+      renderer.setScissorTest(true)
+      if(width<this.width){
+        renderer.setScissor(width,0,this.width-width,this.height)
+        renderer.render(this.scene,this.camera)
+      }
+      for(const [id,rig] of doors.rigs)applyDoor(rig,this.doorStates.get(id)?.current??1)
+      for(const g of changed)g.visible=false
+      root.visible=true
+      this.applyLighting(beforeFinish,lights)
+      renderer.setScissor(0,0,width,this.height)
+      renderer.render(this.scene,this.camera)
+    } finally {
+      renderer.setScissor(previousScissor)
+      renderer.setScissorTest(wasScissored)
+      root.visible=false
+      for(const g of changed)g.visible=true
+      this.applyLighting()
+    }
+  }
+  applyLighting(layout?:Layout,lights=this.interiorLightsGroup) {
     if (!this.state) return
-    const { house: h, layout: l, mode } = this.state
+    const { house: h, mode } = this.state
+    const l=layout??this.state.layout
     const st = l.style
     const theta = rad(st.sun)
     let lampLevel = 0
@@ -594,7 +654,7 @@ export class View {
       this.hemi.color.set(preset.tint).lerp(new T.Color(preset.bulb),preset.ceiling*0.55)
       this.hemi.intensity=(mode==='walk'?1.55:1.28)*st.light*(preset.sky+0.32*preset.ceiling)
       this.scene.environmentIntensity=st.photoreal===false?0:0.18*preset.sky
-      for(const child of this.interiorLightsGroup.children){
+      for(const child of lights.children){
         if(child instanceof T.PointLight){
           child.color.set(preset.bulb)
           child.intensity=child.userData.baseIntensity*st.light*preset.ceiling*3
@@ -611,7 +671,7 @@ export class View {
     this.sun.intensity = 1.25 * st.light * (1 - 0.86 * lampLevel)
     this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.18 * (1 - 0.72 * lampLevel)
     const warmLightCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), st.warm)
-    for (const child of this.interiorLightsGroup.children) {
+    for (const child of lights.children) {
       if (child instanceof T.PointLight) {
         const base = (child.userData.baseIntensity as number | undefined) ?? 1.1
         child.color.copy(warmLightCol)
@@ -1020,7 +1080,7 @@ export class View {
     this.applyLighting()
     if (this.residentsSim.update(dt)) animating = true
     this.orient()
-    this.renderer.render(this.scene, this.camera)
+    this.drawFinishes()
     this.annotate()
     this.positionElevate()
     this.emitPose()

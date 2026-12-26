@@ -1,0 +1,133 @@
+.panelTitle .startFinish {
+  margin-left: auto;
+  padding: 8px 10px;
+  background: #eef4ff;
+  color: var(--blue);
+  font-size: 12px;
+}
+.finishTrial .stage :is(.variants, .snap, .residentsPill, .tools, .legend, .warnings, .vr-bar),
+.finishTrial header :is(.project, .status, .save) {
+  display: none;
+}
+.finishTrial header .undo {
+  margin-left: auto;
+}
+.finishTrial .panelTitle {
+  padding: 10px 14px;
+  gap: 4px;
+  flex: none;
+}
+.finishTrial .panelTitle h2 {
+  font-size: 14px;
+  margin-right: auto;
+  white-space: nowrap;
+}
+.finishTrial .panelTitle button {
+  font-size: 12px;
+  padding: 9px 10px;
+}
+.finishTrial .panelTitle .copyFinish {
+  background: #edf3ff;
+  color: var(--blue);
+}
+.finishTrial .stage .roomFocus {
+  bottom: 84px;
+  top: auto;
+}
+.finishControls.glass {
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+}
+.finishControls button {
+  font-size: 12px;
+  padding: 9px 13px;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+.finishControls button[aria-pressed='true'] {
+  background: #263348;
+  color: white;
+}
+.finishWipe {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.finishWipe > span {
+  position: absolute;
+  top: 77px;
+  left: 16px;
+  padding: 5px 10px;
+  background: #253144da;
+  color: white;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 20px;
+}
+.finishWipe > span + span {
+  left: auto;
+  right: 16px;
+  background: #2459cbe0;
+}
+.finishLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: white;
+  box-shadow: 0 0 5px #24345066;
+  transform: translateX(-1px);
+}
+.finishHandle {
+  pointer-events: auto;
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  width: 42px;
+  height: 42px;
+  background: white;
+  border-radius: 50%;
+  cursor: ew-resize;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  box-shadow: 0 2px 12px #13294738;
+  color: #263348;
+}
+.finishHandle:focus-visible {
+  outline: 3px solid var(--blue);
+}
+@media (max-width: 760px) {
+  .finishTrial .panelTitle {
+    padding: 5px 10px;
+  }
+  .finishTrial .stage .roomFocus {
+    bottom: 9px;
+  }
+  .finishTrial .stage .modes {
+    display: none;
+  }
+  .finishTrial .stage .zooms {
+    bottom: 10px;
+  }
+  .finishControls.glass {
+    top: 8px;
+  }
+  .finishControls button {
+    padding: 7px 11px;
+  }
+  .finishWipe > span {
+    top: 58px;
+    left: 8px;
+  }
+  .finishWipe > span + span {
+    left: auto;
+    right: 8px;
+  }
+}

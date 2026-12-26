@@ -20,11 +20,13 @@ function blank(): Sample {
   }
 }
 export function SampleLibrary({
+  protect,
   project,
   apply,
   remove,
   read,
 }: {
+  protect?: Project
   project: Project
   apply: (v: Sample, add: boolean) => void
   remove: (id: string) => void
@@ -147,7 +149,7 @@ export function SampleLibrary({
           )
           .map((v) => {
             const active = layout.assigned?.[v.target] === v.id
-            const used = project.layouts.some((l) => l.assigned?.[v.target] === v.id)
+            const used = protect?.samples?.some(s=>s.id===v.id) || project.layouts.some((l) => l.assigned?.[v.target] === v.id)
             return (
               <div className="sample-row" key={v.id}>
                 <button
@@ -182,7 +184,7 @@ export function SampleLibrary({
                 </button>
                 <button
                   disabled={used}
-                  title={used ? '사용 중인 시안에서 다른 마감을 선택한 뒤 삭제하세요.' : '자재 삭제'}
+                  title={protect && used ? "비교를 마친 뒤 자재를 삭제하세요." : used ? '사용 중인 시안에서 다른 마감을 선택한 뒤 삭제하세요.' : '자재 삭제'}
                   onClick={() => remove(v.id)}
                 >
                   삭제

@@ -1,3 +1,5 @@
+import { FinishCompare } from './FinishCompare.tsx'
+import { startTrial, acceptTrial, previewStep, undoPreview, type FinishTrial } from './finish-trial.ts'
 import {axes as normals,faces,wallSlide,type Face} from './focus.ts'
 import {roomList} from './map-data.ts'
 import {bathBounds} from './finishes.ts'
@@ -98,6 +100,7 @@ import type { Mode } from './geometry.ts'
 import { Architecture, BuiltInDetail, Library, Detail, Swatch, TextField } from './panels.tsx'
 import { load, persist } from './store.ts'
 import './style.css'
+import './finish-compare.css'
 
 const referenceHome = build()
 const tools = [
@@ -250,8 +253,11 @@ function App({ start, problem }: { start: Project; problem: string }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<View | null>(null),
     drag = useRef<Drag | null>(null)
+  const [draft,setDraft] = useState<FinishTrial>()
+  const preview = draft?.base===project ? draft : undefined
+  const finishProject = preview?.current ?? project
   const { layouts, active, config } = project,
-    layout = layouts[active],
+    layout = finishProject.layouts[active],
     { items, style: st } = layout
   const house = useMemo(
     () => build(config, project.doorWidths, project.mirrored, layout.builtIns),
@@ -270,6 +276,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     setFocus(id)
     setDirection(undefined)
     ceiling(false)
+    if(preview){paint('');return}
     if(tool==='style' && bathroom && (id==='bath'||id==='ensuite'))return
     choose()
   }
@@ -320,6 +327,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     house,
     mode,
     layout:proposed??layout,
+    beforeFinish:preview ? layouts[active] : undefined,
     focus:room?.id, face,
     cut:face===undefined?cut:0,
     lid:room?false:lid,
@@ -351,8 +359,41 @@ function App({ start, problem }: { start: Project; problem: string }) {
   function revise(l: Partial<Layout>, base = project) {
     return { ...base, layouts: base.layouts.map((r, i) => (i === base.active ? { ...r, ...l } : r)) }
   }
+  function updateFinish(next: Project) {
+    if (!preview) return commit(next)
+    // Ignore delayed upload completions from an expired comparison.
+    setDraft(t=>t===preview ? previewStep(t,next) : t)
+  }
   function change(v: Partial<Style>, reset: Target[] = []) {
-    commit(revise(manualFinish(layout, v, reset)))
+    updateFinish(revise(manualFinish(layout, v, reset),finishProject))
+  }
+  function finish(copy:boolean) {
+    if(!preview)return
+    const next=acceptTrial(preview,project,copy)
+    if(!next)return
+    setDraft(undefined)
+    commit(next)
+    toast(copy ? next.layouts[next.active].name+' 시안으로 저장했어요.' : '현재 시안에 마감을 적용했어요.')
+  }
+  function cancelFinish() {
+    setDraft(undefined)
+    paint('')
+    toast('비교를 종료하고 원본으로 돌아왔어요.')
+  }
+  useEffect(()=>{
+    if(!preview || preview.current===project)return
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+    window.addEventListener('beforeunload',warn)
+    return ()=>window.removeEventListener('beforeunload',warn)
+  },[preview,project])
+  function clearSelection() {
+    setExtra([])
+    setMulti(false)
+    select('')
+    selectBuiltIn('')
+    showDimensions('')
+    mark([])
+    paint('')
   }
   function edit(v: Partial<Item>, id = selected) {
     const original=items.find(i=>i.id===id)
@@ -386,17 +427,15 @@ function App({ start, problem }: { start: Project; problem: string }) {
     commit(revise({ builtIns: Object.keys(next).length ? next : undefined }))
   }
   function choose(id = '', builtInId = '') {
-    setExtra([])
-    setMulti(false)
+    if(preview)return
+    clearSelection()
     if(id)setHidden(old=>old.includes(id)?old.filter(x=>x!==id):old)
     select(id)
     selectBuiltIn(builtInId)
-    showDimensions('')
     setTool(id ? 'detail' : builtInId ? 'builtIn' : 'select')
-    mark([])
-    paint('')
   }
   function open(t: Tool) {
+    if(preview)return
     if(['config','space','styling','files','layouts'].includes(t)) { setFocus('');setDirection(undefined) }
     if(t==='style'&&bathroom){setFinishCategory('bath');setBathCategory('wall')}
     choose()
@@ -427,6 +466,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     }
   }
   function history(back: boolean) {
+    if(preview){setDraft(undoPreview(preview,back));return}
     const a = back ? past : future,
       b = back ? future : past,
       p = a.current.pop()
@@ -590,6 +630,12 @@ function App({ start, problem }: { start: Project; problem: string }) {
       if (photos || targetField(e.target)) return
       const k = e.key.toLowerCase(),
         cmd = e.ctrlKey || e.metaKey
+      if(preview && k==='escape'){cancelFinish();return}
+      if(preview && cmd && (k==='s'||k==='d')){
+        e.preventDefault()
+        toast('비교 중에는 적용 또는 새 시안 저장을 선택하세요.')
+        return
+      }
       if (k === 'escape') {
         compare([])
         choose()
@@ -905,8 +951,9 @@ function App({ start, problem }: { start: Project; problem: string }) {
     compare(imgs)
   }
   const sync = useStudioCloud({
-    project, visible:tool==='files',touring:photos,
+    project, visible:tool==='files',touring:photos||!!preview,
     apply:p=>{
+      setDraft(undefined)
       commit(p)
       enable(true)
       choose()
@@ -928,7 +975,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
     }
   }
   return (
-    <main className={panel ? 'with-panel' : ''}>
+    <main className={preview ? 'with-panel finishTrial' : panel ? 'with-panel' : ''}>
       {photos && (
         <PhotoTour
           cloudOwner={sync.tourOwner}
@@ -966,10 +1013,10 @@ function App({ start, problem }: { start: Project; problem: string }) {
           우리 집 <ChevronDown />
         </button>
         <div className="undo">
-          <button title="실행 취소" disabled={!past.current.length} onClick={() => history(true)}>
+          <button title="실행 취소" disabled={!(preview?.past??past.current).length} onClick={() => history(true)}>
             <Undo2 />
           </button>
-          <button title="다시 실행" disabled={!future.current.length} onClick={() => history(false)}>
+          <button title="다시 실행" disabled={!(preview?.future??future.current).length} onClick={() => history(false)}>
             <Redo2 />
           </button>
         </div>
@@ -1004,12 +1051,14 @@ function App({ start, problem }: { start: Project; problem: string }) {
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault()
+            if(preview)return
             const k = catalog.find((c) => c[0] === e.dataTransfer.getData('text/plain'))
             const product=project.assets?.find(a=>assetKey(a)===e.dataTransfer.getData('text/plain'))
             if(product&&view.current)add(product.kind,view.current.ground(e.clientX,e.clientY),product)
             if (k && view.current) add(k[0], view.current.ground(e.clientX, e.clientY))
           }}
         />
+        {preview && <FinishCompare view={view}/>}
         {renderError && (
           <div className="notice">
             3D 화면을 열 수 없어요. WebGL 2와 하드웨어 가속이 켜진 브라우저를 사용하세요.
@@ -1034,7 +1083,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
             {layout.name.slice(0, 20)}
             <ChevronDown />
           </button>
-          {layouts.length > 1 && (
+          {!preview && layouts.length > 1 && (
             <>
               <i />
               <button title="시안 비교" onClick={showCompare}>
@@ -1123,7 +1172,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
           </button>
           <button
             type="button"
-            disabled={!!proposed}
+            disabled={!!proposed||!!preview}
             title={proposed ? '미리보기를 새 시안으로 저장하거나 원본을 선택하세요.' : decorJob.status || undefined}
             className={vrMode ? 'on' : ''}
             onClick={() => { setPhotoStation(undefined); setPhotos(true) }}
@@ -1214,7 +1263,7 @@ function App({ start, problem }: { start: Project; problem: string }) {
         </div>
         {mode==='walk'&&!renderError&&!(tool==='space'&&spaceTab==='browse')&&<WalkNavigationMap house={house} items={items} view={view}
           onSelect={id=>{if(!view.current?.focusRoom(id))toast('이 공간으로 이동할 수 없어요.')}}/>}
-        {mode === 'walk' && vrMode && (
+        {!preview && mode === 'walk' && vrMode && (
           <div className="vr-bar glass">
             <div className="vr-rooms">
               {[
@@ -1427,10 +1476,23 @@ function App({ start, problem }: { start: Project; problem: string }) {
       {panel && (
         <aside key={tool + (tool === 'detail' ? selected : tool === 'builtIn' ? selectedBuiltIn : '')}>
           <div className="panelTitle">
-            <h2>{titles[tool]}</h2>
-            <button title="패널 닫기" onClick={() => choose()}>
-              <X />
-            </button>
+            {preview ? <>
+              <h2>마감 비교</h2>
+              <button onClick={cancelFinish}>취소</button>
+              <button className="copyFinish" onClick={()=>finish(true)} disabled={preview.current===project||layouts.length>=50}
+                title={layouts.length>=50?'시안은 최대 50개까지 저장할 수 있어요.':'원본을 유지하고 새 시안으로 저장'}>새 시안 저장</button>
+              <button className="primary" onClick={()=>finish(false)} disabled={preview.current===project}>적용</button>
+            </> : <>
+              <h2>{titles[tool]}</h2>
+              {tool==='style'&&!renderError&&<button className="startFinish" disabled={sync.working} title={sync.working?'동기화가 끝나면 비교할 수 있어요.':'현재 마감으로 비교 시작'} onClick={()=>{
+                clearSelection()
+                setDraft(startTrial(project))
+                toast('원본은 그대로예요. 마감을 바꾼 뒤 비교해 보세요.')
+              }}><Columns2/>전후 비교</button>}
+              <button title="패널 닫기" onClick={() => choose()}>
+                <X />
+              </button>
+            </>}
           </div>
           {tool === 'style' && <FinishNavigation category={finishCategory} bath={bathCategory} onCategory={setFinishCategory} onBath={setBathCategory} />}
           <div className={'body' + (tool === 'style' ? ' finish-body' : '')} ref={tool === 'style' ? finishScroll : undefined}>
@@ -1609,17 +1671,17 @@ function App({ start, problem }: { start: Project; problem: string }) {
               return (
                 <>
                   <div className="finish-category-panel" hidden={finishCategory !== 'materials'}>
-                  <SampleLibrary project={project} read={readImageDataUrl}
+                  <SampleLibrary protect={preview?.base} project={finishProject} read={readImageDataUrl}
                     apply={(v,add)=>{
-                      const next=revise(installSample(layout,house,v,defaultBath()))
-                      if(add) next.samples=[v,...(project.samples??[])]
-                      commit(next)
+                      const next=revise(installSample(layout,house,v,defaultBath()),finishProject)
+                      if(add) next.samples=[v,...(finishProject.samples??[])]
+                      updateFinish(next)
                       toast(v.target==='paper'?'일반 벽에 적용했어요.':'두 욕실에 함께 적용했어요.')
                     }}
-                    remove={id=>commit({...project,samples:project.samples?.filter(v=>v.id!==id)})}/>
+                    remove={id=>updateFinish({...finishProject,samples:finishProject.samples?.filter(v=>v.id!==id)})}/>
                   </div>
                   <div className="finish-category-panel" hidden={finishCategory !== 'sheet'}>
-                  <FinishSheet samples={project.samples} house={house} layout={layout} save={brief=>commit(revise({brief}))}
+                  <FinishSheet samples={finishProject.samples} house={house} layout={layout} save={brief=>updateFinish(revise({brief},finishProject))}
                     labels={[...wallpaperLabels,['custom','직접 등록'],...tileLabels,...hardwareLabels,...partitionLabels]} />
                   </div>
                   {finishCategory === 'style' && <div className="finish-category-panel" aria-label="전체 스타일 설정">
