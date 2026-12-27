@@ -14,14 +14,23 @@ import {
   createWoodBumpMap,
   type FurnitureSurface,
 } from './materials.ts'
-import { CLOUD_MODEL_URL_RE, defaultBath, hardwareColors, isRug, itemZ, type Item, type Style } from './project.ts'
+import {
+  CLOUD_MODEL_URL_RE,
+  defaultBath,
+  hardwareColors,
+  hasInteractiveModel,
+  isRug,
+  itemZ,
+  type Item,
+  type Style,
+} from './project.ts'
 import palette from '../model/palette.json' with { type: 'json' }
 
 export function dispose(group: T.Object3D) {
   const all = new Set<T.Material | T.BufferGeometry | T.Texture>()
   group.traverse((o) => {
     if (o instanceof T.Mesh) {
-      all.add(o.geometry)
+      if (!o.geometry.userData?.shared) all.add(o.geometry)
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         all.add(m)
         for (const v of Object.values(m))
@@ -37,12 +46,18 @@ function seeded() {
   return () => (n = (Math.imul(1664525, n) + 1013904223) >>> 0) / 4294967296
 }
 // World-aligned plank joints continue through the open kitchen and hall.
-function floorMap(r: Room, h: House, color: string) {
+function floorMaps(r: Room, h: House, color: string, withRoughness: boolean) {
   const canvas = document.createElement('canvas'),
     s = 0.146
   canvas.width = Math.ceil(r.w * s)
   canvas.height = Math.ceil(r.d * s)
+  const roughC = withRoughness ? document.createElement('canvas') : undefined
+  if (roughC) {
+    roughC.width = canvas.width
+    roughC.height = canvas.height
+  }
   const c = canvas.getContext('2d')!,
+    rc = roughC?.getContext('2d') ?? undefined,
     seed = seeded()
   const left = r.x - r.w / 2,
     top = r.y - r.d / 2
@@ -50,22 +65,38 @@ function floorMap(r: Room, h: House, color: string) {
   c.translate(-left, -top)
   c.fillStyle = color
   c.fillRect(left, top, r.w, r.d)
+  if (rc) {
+    rc.scale(canvas.width / r.w, canvas.height / r.d)
+    rc.translate(-left, -top)
+    rc.fillStyle = '#7c7c7c'
+    rc.fillRect(left, top, r.w, r.d)
+  }
   const wood = r.mat === 'oak',
     W = wood ? 1320 : 390,
     D = wood ? 151 : 390
   for (let i = Math.floor(top / D); i <= (top + r.d) / D; i++) {
     const y = i * D
     for (let x = Math.floor(left / W) * W - (wood ? (i % 3) * 440 : 0); x <= left + r.w; x += W) {
-      c.fillStyle = seed() > 0.54 ? '#ffffff' : '#603411'
-      c.globalAlpha = seed() * (wood ? 0.087 : 0.042)
+      const s1 = seed(),
+        s2 = seed()
+      c.fillStyle = s1 > 0.54 ? '#ffffff' : '#603411'
+      c.globalAlpha = s2 * (wood ? 0.095 : 0.042)
       c.fillRect(x, y, W, D)
-      c.globalAlpha = wood ? 0.14 : 0.4
-      c.strokeStyle = wood ? '#8c6f55' : 'white'
+      c.globalAlpha = wood ? 0.16 : 0.4
+      c.strokeStyle = wood ? '#826449' : 'white'
       c.lineWidth = wood ? 3 : 6
       c.strokeRect(x, y, W, D)
+      if (rc && wood) {
+        const rv = Math.round(104 + s1 * 38)
+        rc.fillStyle = `rgb(${rv},${rv},${rv})`
+        rc.fillRect(x + 1.5, y + 1.5, W - 3, D - 3)
+        rc.strokeStyle = '#dadada'
+        rc.lineWidth = 3.5
+        rc.strokeRect(x, y, W, D)
+      }
       if (wood)
         for (let j = 0; j < 26; j++) {
-          c.globalAlpha = seed() * 0.048
+          c.globalAlpha = seed() * 0.052
           c.fillStyle = seed() > 0.48 ? '#7a5028' : '#fff'
           c.fillRect(x + seed() * 280, y + seed() * D, seed() * 1020, 3 + seed() * 6)
         }
@@ -75,17 +106,19 @@ function floorMap(r: Room, h: House, color: string) {
   for (const b of h.solid) {
     if (Math.abs(b.x - r.x) > (r.w + b.w) / 2 + 380 || Math.abs(b.y - r.y) > (r.d + b.d) / 2 + 380)
       continue
-    c.shadowColor = 'rgba(52,39,26,.3)'
-    c.shadowBlur = 17
-    c.fillStyle = 'rgba(51,40,28,.7)'
+    c.shadowColor = 'rgba(44,32,20,.34)'
+    c.shadowBlur = 19
+    c.fillStyle = 'rgba(46,35,24,.72)'
     c.fillRect(b.x - b.w / 2, b.y - b.d / 2, b.w, b.d)
-    c.shadowBlur = 5
+    c.shadowBlur = 6
     c.fillRect(b.x - b.w / 2, b.y - b.d / 2, b.w, b.d)
   }
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
-  return map
+  const roughnessMap = roughC ? new T.CanvasTexture(roughC) : undefined
+  if (roughnessMap) roughnessMap.anisotropy = 4
+  return { map, roughnessMap }
 }
 export type Mode = '3D' | '2D' | 'walk'
 export function shell(
@@ -95,6 +128,7 @@ export function shell(
   cut: number,
   lid: boolean,
   onTextureReady?: () => void,
+  software = false,
 ) {
   const group = new T.Group(),
     cache = new Map<string, T.Material>()
@@ -102,7 +136,7 @@ export function shell(
     cyl = new T.CylinderGeometry(0.5, 0.5, 1, 32)
   const floor = mode === '2D',
     walk = mode === 'walk',
-    photoreal = s.photoreal !== false,
+    photoreal = s.photoreal !== false && !software,
     bath = s.bath ?? defaultBath()
   const material = (color: string, matName: string, isBathFixture = false): T.Material => {
     const resolvedColor =
@@ -145,6 +179,30 @@ export function shell(
             roughness: 0.22,
             metalness: 0.88,
             envMapIntensity: 1.25,
+          }),
+        )
+      } else if (photoreal && !floor && matName === 'stone') {
+        cache.set(
+          key,
+          new T.MeshPhysicalMaterial({
+            color: resolvedColor,
+            roughness: 0.28,
+            metalness: 0.02,
+            clearcoat: 0.42,
+            clearcoatRoughness: 0.18,
+            envMapIntensity: 0.92,
+          }),
+        )
+      } else if (photoreal && !floor && matName === 'cabinet') {
+        cache.set(
+          key,
+          new T.MeshPhysicalMaterial({
+            color: resolvedColor,
+            roughness: 0.38,
+            metalness: 0.02,
+            clearcoat: 0.2,
+            clearcoatRoughness: 0.36,
+            envMapIntensity: 0.68,
           }),
         )
       } else {
@@ -285,17 +343,24 @@ export function shell(
           envMapIntensity: 0.9,
         })
       } else {
-        face = new T.MeshStandardMaterial({
-          map: floorMap(r, h, floorCol),
-          ...(photoreal && !floor && r.mat === 'oak'
-            ? {
-                bumpMap: createWoodBumpMap(r.w / 1100, r.d / 1100),
-                bumpScale: 0.004,
-                roughness: 0.54,
-                envMapIntensity: 0.65,
-              }
-            : { roughness: 0.85 }),
-        })
+        const is3dWood = photoreal && !floor && r.mat === 'oak'
+        const fm = floorMaps(r, h, floorCol, is3dWood)
+        face = is3dWood
+          ? new T.MeshPhysicalMaterial({
+              map: fm.map,
+              roughnessMap: fm.roughnessMap,
+              bumpMap: createWoodBumpMap(r.w / 1100, r.d / 1100),
+              bumpScale: 0.0046,
+              roughness: 0.48,
+              metalness: 0.01,
+              clearcoat: 0.24,
+              clearcoatRoughness: 0.36,
+              envMapIntensity: 0.78,
+            })
+          : new T.MeshStandardMaterial({
+              map: fm.map,
+              roughness: 0.85,
+            })
       }
       mat = [mat, mat, face, mat, mat, mat]
     } else if (wall && !walk) mat = [mat, mat, cap, mat, mat, mat]
@@ -311,6 +376,21 @@ export function shell(
     m.castShadow = !floor && !['floor', 'glass', 'slider', 'ceiling', 'header'].includes(p.role)
     m.userData.part = p satisfies Part
     group.add(m)
+    // Architectural baseboard molding (걸레받이) along floor-resting walls in 3D & walk modes
+    if (!floor && photoreal && p.role === 'wall' && p.mat === 'wall' && p.z === 0 && height >= 140) {
+      const skirtH = Math.min(58, height)
+      const skirtMat = material('#f0ece3', 'cabinet')
+      const skirt = new T.Mesh(cube, skirtMat)
+      const widenW = p.w >= p.d ? p.w + 4 : p.w + 14
+      const widenD = p.d > p.w ? p.d + 4 : p.d + 14
+      skirt.scale.set(widenW / 1000, skirtH / 1000, widenD / 1000)
+      skirt.position.set(p.x / 1000, skirtH / 2 / 1000, p.y / 1000)
+      skirt.rotation.y = -rad(p.a)
+      skirt.receiveShadow = true
+      skirt.castShadow = false
+      skirt.userData.part = p satisfies Part
+      group.add(skirt)
+    }
   }
   return group
 }
@@ -549,19 +629,44 @@ export function createBathDetails(h: House, s: Style, mode: Mode, cut: number, l
   }
   return group
 }
-export function createInteriorLights(h: House, s: Style, mode: Mode) {
+export function createInteriorLights(h: House, s: Style, mode: Mode, software = false) {
   const group = new T.Group()
-  if (s.lighting ? mode === '2D' : mode !== 'walk' || s.photoreal === false) return group
+  if (mode === '2D' || (!s.lighting && (s.photoreal === false || (software && mode === '3D')))) return group
   const warmCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), s.warm)
-  const ceilY = Math.max(1.8, (h.config.height - 90) / 1000)
+  const ceilY = Math.max(1.75, (h.config.height - 90) / 1000)
+  if (s.lighting) {
+    for (const r of h.rooms) {
+      if (!['living', 'master', 'bath', 'ensuite', 'west', 'east', 'kitchen', 'hall', 'entry'].includes(r.id))
+        continue
+      const isBath = r.id === 'bath' || r.id === 'ensuite'
+      const base = isBath ? 0.72 : r.id === 'living' ? 0.65 : 0.52
+      const light = new T.PointLight(warmCol, base, isBath ? 4.8 : 7.8, 1.55)
+      light.position.set(r.x / 1000, ceilY, r.y / 1000)
+      light.userData.baseIntensity = base
+      group.add(light)
+    }
+    return group
+  }
+  const roomScale = mode === '3D' ? 0.45 : 1
   for (const r of h.rooms) {
-    if (!(s.lighting ? ['living','master','bath','ensuite','west','east','kitchen','hall','entry'] : ['living','master','bath']).includes(r.id)) continue
+    if (!['living', 'master', 'bath'].includes(r.id)) continue
     const isBath = r.id === 'bath'
-    const base = isBath ? 0.75 : r.id === 'living' ? 0.65 : 0.55
-    const light = new T.PointLight(warmCol, base, isBath ? 4.8 : 7.5, 1.5)
+    const base = (isBath ? 0.72 : r.id === 'living' ? 0.65 : 0.55) * roomScale
+    const light = new T.PointLight(warmCol, base, isBath ? 5.2 : 8.5, 1.5)
     light.position.set(r.x / 1000, ceilY, r.y / 1000)
     light.userData.baseIntensity = base
     group.add(light)
+  }
+  // Natural cool-daylight south window bounce portal in 3D & walk modes on hardware GPU
+  if (!software) {
+    const living = h.rooms.find((r) => r.id === 'living')
+    if (living) {
+      const portalBase = mode === '3D' ? 0.38 : 0.48
+      const portal = new T.PointLight(new T.Color('#edf4ff'), portalBase, 9.5, 1.45)
+      portal.position.set(living.x / 1000, 1.4, (living.y + living.d * 0.4) / 1000)
+      portal.userData.baseIntensity = portalBase
+      group.add(portal)
+    }
   }
   return group
 }
@@ -2250,4 +2355,188 @@ export async function readModel(src: string) {
     if (m instanceof T.Mesh) m.castShadow = m.receiveShadow = true
   })
   return { scene, size }
+}
+
+const catalogGlbCache = new Map<string, Promise<{ scene: T.Group; size: T.Vector3 }>>()
+
+export function canLoadCatalogGlb(f: Item): boolean {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return false
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
+  if (f.model || f.kind === 'custom' || hasInteractiveModel(f.kind)) return false
+  return /^[a-zA-Z0-9]+$/.test(f.kind)
+}
+
+function fetchCatalogGlbTemplate(kind: string) {
+  let pending = catalogGlbCache.get(kind)
+  if (!pending) {
+    pending = (async () => {
+      const res = await fetch(`/models/furniture/${kind}.glb`)
+      if (!res.ok) throw Error(`Missing catalog GLB: ${kind}`)
+      const buf = await res.arrayBuffer()
+      const { scene } = await new GLTFLoader().parseAsync(buf, '')
+      const bounds = new T.Box3().setFromObject(scene)
+      const size = bounds.getSize(new T.Vector3())
+      const center = bounds.getCenter(new T.Vector3())
+      scene.position.sub(new T.Vector3(center.x, bounds.min.y, center.z))
+      scene.traverse((o) => {
+        if (!(o instanceof T.Mesh)) return
+        o.geometry.userData.shared = true
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          for (const v of Object.values(m)) if (v instanceof T.Texture) v.userData.shared = true
+        }
+      })
+      const wrapper = new T.Group()
+      wrapper.add(scene)
+      wrapper.updateMatrixWorld(true)
+      return { scene: wrapper, size }
+    })()
+    pending.catch(() => catalogGlbCache.delete(kind))
+    catalogGlbCache.set(kind, pending)
+  }
+  return pending
+}
+
+function upgradeGlbMaterial(srcMat: T.Material, f: Item): T.Material {
+  const std = srcMat as T.MeshPhysicalMaterial
+  const name = (srcMat.name || '').toLowerCase()
+  const C = f.color
+  const hasTransmission = (std.transmission ?? 0) > 0.1 || std.transparent
+
+  let targetHex = '#' + (std.color ? std.color.getHexString() : new T.Color(C).getHexString())
+  let surf: FurnitureSurface | null = null
+
+  if (name.startsWith('tint_leather_dark')) {
+    targetHex = shade(C, 0.76)
+    surf = 'leather'
+  } else if (name.startsWith('tint_leather_light')) {
+    targetHex = shade(C, 1.12)
+    surf = 'leather'
+  } else if (name.startsWith('tint_leather')) {
+    targetHex = C
+    surf = 'leather'
+  } else if (name.startsWith('tint_cloth_edge')) {
+    targetHex = shade(C, 0.88)
+    surf = 'cloth'
+  } else if (name.startsWith('tint_cloth')) {
+    targetHex = C
+    surf = 'cloth'
+  } else if (name.startsWith('tint_rug')) {
+    targetHex = C
+    surf = 'rug'
+  } else if (name.startsWith('tint_oak') || name.startsWith('tint_walnut')) {
+    targetHex = name.endsWith('_w1d') ? shade(C, 0.8) : C
+    surf = 'oak'
+  } else if (name.startsWith('tint_china_travertine') || name.startsWith('tint_china_arcbase')) {
+    targetHex = C
+    surf = 'stone'
+  } else if (name.startsWith('tint_china_rubber_saucer')) {
+    targetHex = shade(C, 0.96)
+    surf = 'china'
+  } else if (name.startsWith('tint_china')) {
+    targetHex = C
+    surf = 'china'
+  } else if (name.startsWith('tint_painted_glasstable') || hasTransmission) {
+    targetHex = name.startsWith('tint_') ? C : targetHex
+    surf = 'furniture-glass'
+  } else if (name.startsWith('tint_painted')) {
+    targetHex = C
+    surf = (std.metalness ?? 0) >= 0.45 ? 'metal' : 'painted'
+  } else if (name.includes('mirror_glass') || ((std.metalness ?? 0) >= 0.95 && (std.roughness ?? 1) <= 0.06)) {
+    surf = 'mirror'
+  } else if (name.includes('screen') || name.includes('oled')) {
+    surf = 'screen'
+  } else if (name.includes('cane') || name.includes('cord') || name.includes('rattan')) {
+    surf = 'rattan'
+  } else if (name.includes('leaf') || name.includes('ivy') || name.includes('foliage') || name.includes('pine')) {
+    surf = 'foliage'
+  } else if (name.includes('oak') || name.includes('walnut') || name.includes('wood') || name.includes('shelf') || name.includes('log')) {
+    surf = 'oak'
+  } else if (
+    name.includes('cloth') ||
+    name.includes('pillow') ||
+    name.includes('mattress') ||
+    name.includes('duvet') ||
+    name.includes('sheet') ||
+    name.includes('bolster') ||
+    name.includes('canvas')
+  ) {
+    surf = 'cloth'
+  } else if ((std.metalness ?? 0) >= 0.45) {
+    surf = 'metal'
+  } else {
+    surf = 'painted'
+  }
+
+  const next = createFurniturePBRMaterial(targetHex, surf, {
+    roughness: surf === 'furniture-glass' ? 0.05 : surf === 'mirror' ? 0.02 : std.roughness,
+    metalness: surf === 'furniture-glass' ? 0.06 : surf === 'mirror' ? 0.98 : std.metalness,
+    opacity: surf === 'furniture-glass' ? Math.min(0.32, std.opacity < 1 ? std.opacity : 0.26) : 1,
+    doubleSided: surf === 'foliage' || std.side === T.DoubleSide,
+  })
+  if (std.emissive && std.emissive.getHex() > 0 && (std.emissiveIntensity ?? 0) > 0) {
+    next.emissive.copy(std.emissive)
+    next.emissiveIntensity = Math.min(2.2, std.emissiveIntensity)
+  }
+  return next
+}
+
+export async function loadCatalogGlb(f: Item): Promise<T.Group> {
+  const { scene: tpl, size } = await fetchCatalogGlbTemplate(f.kind)
+  const clone = tpl.clone(true)
+  clone.scale.set(
+    f.w / 1000 / Math.max(size.x, 1e-4),
+    f.h / 1000 / Math.max(size.y, 1e-4),
+    f.d / 1000 / Math.max(size.z, 1e-4),
+  )
+  const upgraded = new Map<T.Material, T.Material>()
+  clone.traverse((o) => {
+    if (!(o instanceof T.Mesh)) return
+    const mapOne = (m: T.Material) => {
+      if (!upgraded.has(m)) upgraded.set(m, upgradeGlbMaterial(m, f))
+      return upgraded.get(m)!
+    }
+    o.material = Array.isArray(o.material) ? o.material.map(mapOne) : mapOne(o.material)
+    const mat0 = Array.isArray(o.material) ? o.material[0] : o.material
+    const isGlass = (mat0 as T.MeshStandardMaterial).transparent
+    o.castShadow = !isGlass
+    o.receiveShadow = true
+  })
+  const root = new T.Group()
+  root.add(clone)
+  if (f.kind !== 'homeTv' && !isRug(f.kind) && itemZ(f) === 0 && typeof document !== 'undefined') {
+    const roundBase = [
+      'oliveTree',
+      'strelitzia',
+      'budVase',
+      'monstera',
+      'bonsaiPine',
+      'rubberTree',
+      'ceramicVaseSet',
+      'mushroomLamp',
+      'arcFloorLamp',
+      'pleatedLamp',
+      'boucleChair',
+      'travertineTable',
+      'islandStool',
+      'knitPouf',
+      'roundDining',
+    ].includes(f.kind)
+    const shadowMap = createContactShadowTexture(roundBase)
+    if (shadowMap) {
+      const spread = roundBase ? 1.12 : 1.14
+      const shadow = new T.Mesh(
+        new T.PlaneGeometry((f.w / 1000) * spread, (f.d / 1000) * spread),
+        new T.MeshBasicMaterial({
+          map: shadowMap,
+          opacity: roundBase ? 0.36 : 0.3,
+          transparent: true,
+          depthWrite: false,
+        }),
+      )
+      shadow.rotation.x = -Math.PI / 2
+      shadow.position.y = 0.001
+      root.add(shadow)
+    }
+  }
+  return root
 }

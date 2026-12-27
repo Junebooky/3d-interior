@@ -1,7 +1,6 @@
 import { FinishCompare } from './FinishCompare.tsx'
 import { startTrial, acceptTrial, previewStep, undoPreview, type FinishTrial } from './finish-trial.ts'
-import {axes as normals,faces,wallSlide,type Face} from './focus.ts'
-import {roomList} from './map-data.ts'
+import {axes as normals,wallSlide,type Face} from './focus.ts'
 import {bathBounds} from './finishes.ts'
 import {Swap} from './Swap.tsx'
 import { fit, replacement, type SnapLine, align, clearance, isOutside, members, stageOutside, transform } from './arrange.ts'
@@ -1345,24 +1344,6 @@ function App({ start, problem }: { start: Project; problem: string }) {
             </button>
           ))}
         </div>
-        {mode!=='walk' && !renderError && <div className="roomFocus glass" role="group" aria-label="방 집중 편집">
-          <select aria-label="집중할 공간" value={room?.id??''} onChange={e=>focusOnly(e.target.value)}>
-            <option value="">방 집중 보기</option>
-            {roomList(house).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
-          {room && <>
-            <select aria-label="벽면 정면 보기" value={face??''} onChange={e=>{
-              if(tool!=='style')choose()
-              if(e.target.value==='')setDirection(undefined)
-              else {setMode('3D');setDirection(Number(e.target.value) as Face)}
-            }}>
-              <option value="">방 전체</option>
-              {faces.map((label,i)=><option key={label} value={i}>{label} 벽</option>)}
-            </select>
-            <button onClick={()=>{open('style');setTool('style');setFinishCategory(bathroom?'bath':'wallpaper')}}>{bathroom?'욕실 마감':'벽지'}</button>
-            <button aria-label="집중 보기 종료" onClick={()=>focusOnly('')}>×</button>
-          </>}
-        </div>}
         <div className="zooms glass">
           <button title="축소" onClick={() => actionView(1 / 1.2)}>
             <Minus />

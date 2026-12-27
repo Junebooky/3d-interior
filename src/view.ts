@@ -2,7 +2,10 @@ import {frame,axes,type Face} from './focus.ts'
 import { isOutside,type SnapLine } from './arrange.ts'
 import { lightingProfile } from './lighting.ts'
 import * as T from 'three'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import {
   distance,
   doorNames,
@@ -31,12 +34,14 @@ import {
   applyCover,
   applyDoor,
   applyFridgeDoors,
+  canLoadCatalogGlb,
   createBathDetails,
   createBayCover,
   createDoors,
   createInteriorLights,
   dispose,
   furniture,
+  loadCatalogGlb,
   shell,
   readModel,
   type DoorRig,
@@ -72,16 +77,57 @@ const cameraPoint = (p: Point, z = 0) => new T.Vector3(p.x / 1000, z / 1000, p.y
 const flat = new T.Plane(new T.Vector3(0, 1, 0), 0)
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max))
 
+function createDaylightApartmentEnv(): T.Scene {
+  const env = new T.Scene()
+  const box = new T.BoxGeometry(1, 1, 1)
+  const addPanel = (
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    hex: string,
+    emissiveIntensity = 0,
+  ) => {
+    const mat =
+      emissiveIntensity > 0
+        ? new T.MeshBasicMaterial({ color: new T.Color(hex).multiplyScalar(emissiveIntensity) })
+        : new T.MeshLambertMaterial({ color: hex })
+    const m = new T.Mesh(box, mat)
+    m.position.set(x, y, z)
+    m.scale.set(sx, sy, sz)
+    env.add(m)
+  }
+  const skyLight = new T.HemisphereLight(0xf3f7fd, 0xc7ac8b, 1.8)
+  env.add(skyLight)
+  // Warm oak floor bounce + soft ivory ceiling & plaster walls
+  addPanel(0, -3.2, 0, 18, 0.2, 18, '#c8aa86')
+  addPanel(0, 4.5, 0, 18, 0.2, 18, '#fffaf1', 1.15)
+  addPanel(0, 0.8, -8.5, 18, 8, 0.2, '#f2ede4')
+  addPanel(-8.5, 0.8, 0, 0.2, 8, 18, '#efe9df')
+  // Large sunlit south & west apartment window portals + cool sky north fill
+  addPanel(1.5, 1.8, 8.2, 8.5, 4.2, 0.15, '#fff6e6', 3.4)
+  addPanel(8.2, 2.0, 1.2, 0.15, 4.0, 7.2, '#fff2dc', 2.6)
+  addPanel(-3.5, 2.2, -8.1, 6.0, 3.2, 0.15, '#dceaf9', 1.5)
+  return env
+}
+
 export class View {
   host: HTMLDivElement
   renderer = new T.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
   overlay = document.createElement('canvas')
   scene = new T.Scene()
   ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 100)
+  persp = new T.PerspectiveCamera(34, 1, 0.35, 85)
   walk = new T.PerspectiveCamera(68, 1, 0.025, 70)
   sun = new T.DirectionalLight(0xfff8ec, 2)
-  hemi = new T.HemisphereLight(0xffffff, 0xcabca9, 1.7)
-  camera: T.Camera = this.ortho
+  hemi = new T.HemisphereLight(0xf6f8fc, 0xc8b8a4, 1.7)
+  camera: T.Camera = this.persp
+  software = false
+  composer: EffectComposer | null = null
+  renderPass: RenderPass | null = null
+  gtaoPass: GTAOPass | null = null
   state!: ViewState
   house = new T.Group()
   bathGroup = new T.Group()
@@ -191,10 +237,12 @@ export class View {
     this.renderer.xr.enabled = true
     try {
       const pmrem = new T.PMREMGenerator(this.renderer)
-      this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04)
+      const envScene = createDaylightApartmentEnv()
+      this.envRT = pmrem.fromScene(envScene, 0.035)
       pmrem.dispose()
+      dispose(envScene)
       this.scene.environment = this.envRT.texture
-      this.scene.environmentIntensity = 0.34
+      this.scene.environmentIntensity = 0.42
     } catch {
       // Fallback gracefully when headless context omits float/PMREM extensions.
     }
@@ -203,9 +251,10 @@ export class View {
     const dbg = gl?.getExtension?.('WEBGL_debug_renderer_info')
     const gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : ''
     const software = /swiftshader|llvmpipe|software/i.test(gpu)
+    this.software = software
     const shadowRes = software ? 1024 : Math.min(3072, this.renderer.capabilities.maxTextureSize || 2048)
     this.sun.shadow.mapSize.set(shadowRes, shadowRes)
-    this.sun.shadow.radius = software ? 1 : 1.8
+    this.sun.shadow.radius = software ? 1 : 2.0
     Object.assign(this.sun.shadow.camera, {
       left: -8.2,
       right: 8.2,
@@ -216,6 +265,67 @@ export class View {
     })
     this.sun.shadow.bias = -0.00025
     this.sun.shadow.normalBias = 0.014
+    if (!software) {
+      try {
+        const rt = new T.WebGLRenderTarget(256, 256, {
+          type: T.HalfFloatType,
+          samples: 4,
+        })
+        const composer = new EffectComposer(this.renderer, rt)
+        const renderPass = new RenderPass(this.scene, this.persp)
+        renderPass.clearAlpha = 0
+        const gtaoPass = new GTAOPass(this.scene, this.persp, 256, 256)
+        gtaoPass.blendIntensity = 0.62
+        gtaoPass.updateGtaoMaterial({
+          radius: 0.36,
+          distanceExponent: 1.4,
+          thickness: 0.72,
+          scale: 0.95,
+          samples: 16,
+          distanceFallOff: 1.0,
+        })
+        gtaoPass.updatePdMaterial({
+          lumaPhi: 10,
+          depthPhi: 2,
+          normalPhi: 3,
+          radius: 7,
+          rings: 2,
+          samples: 12,
+        })
+        // Exclude transparent glass & floor contact shadow decals from GTAO depth/normal buffer
+        const gtaoInternal = gtaoPass as unknown as {
+          _visibilityCache: T.Object3D[]
+          _overrideVisibility: () => void
+        }
+        gtaoInternal._overrideVisibility = () => {
+          const cache = gtaoInternal._visibilityCache
+          this.scene.traverse((obj) => {
+            if (!obj.visible) return
+            const nonMesh = (obj as T.Points).isPoints || (obj as T.Line).isLine
+            let transparentMesh = false
+            if (obj instanceof T.Mesh) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
+              transparentMesh = mats.some(
+                (m) => m && (m.transparent && (!m.depthWrite || m.opacity < 0.85)),
+              )
+            }
+            if (nonMesh || transparentMesh) {
+              obj.visible = false
+              cache.push(obj)
+            }
+          })
+        }
+        const outputPass = new OutputPass()
+        composer.addPass(renderPass)
+        composer.addPass(gtaoPass)
+        composer.addPass(outputPass)
+        this.composer = composer
+        this.renderPass = renderPass
+        this.gtaoPass = gtaoPass
+      } catch {
+        this.composer = null
+      }
+    }
     this.scene.add(this.hemi, this.sun, this.sun.target, this.residentsSim.group)
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(host)
@@ -225,6 +335,12 @@ export class View {
     this.height = this.host.clientHeight
     if (!this.width || !this.height) return
     this.renderer.setSize(this.width, this.height, false)
+    if (this.composer && this.gtaoPass) {
+      const pr = this.renderer.getPixelRatio()
+      this.composer.setPixelRatio(pr)
+      this.composer.setSize(this.width, this.height)
+      this.gtaoPass.setSize(Math.max(1, Math.round(this.width * pr)), Math.max(1, Math.round(this.height * pr)))
+    }
     this.overlay.width = this.width * 2
     this.overlay.height = this.height * 2
     this.request()
@@ -347,13 +463,13 @@ export class View {
       const maxCut=this.cutMotion?Math.max(this.cutMotion.from,this.cutMotion.to):next.cut
       const geometryCut=maxCut>=h.config.height?0:maxCut
       dispose(this.house)
-      this.house = shell(h, l.style, mode, geometryCut, next.lid, () => this.request())
+      this.house = shell(h, l.style, mode, geometryCut, next.lid, () => this.request(), this.software)
       this.scene.add(this.house)
       dispose(this.bathGroup)
       this.bathGroup = createBathDetails(h, l.style, mode, geometryCut, next.lid, () => this.request())
       this.scene.add(this.bathGroup)
       dispose(this.interiorLightsGroup)
-      this.interiorLightsGroup = createInteriorLights(h, l.style, mode)
+      this.interiorLightsGroup = createInteriorLights(h, l.style, mode, this.software)
       this.scene.add(this.interiorLightsGroup)
       dispose(this.bayCoverGroup)
       this.bayCoverGroup = createBayCover(h.bayCover, mode)
@@ -407,6 +523,20 @@ export class View {
               this.request()
             })
             .catch(() => this.host.dispatchEvent(new Event('badmodel')))
+        else if (!this.software && l.style.photoreal !== false && canLoadCatalogGlb(f))
+          m.ready = loadCatalogGlb(f)
+            .then((glbRoot) => {
+              if (this.models.get(f.id)?.group !== g) {
+                dispose(glbRoot)
+                return
+              }
+              for (const child of [...g.children]) dispose(child)
+              for (const child of [...glbRoot.children]) g.add(child)
+              this.request()
+            })
+            .catch(() => {
+              // Keep high-craft procedural PBR model if GLB unavailable
+            })
       } else if (maxRad !== undefined) {
         const fs = this.fridgeStates.get(f.id)
         if (fs) {
@@ -474,17 +604,28 @@ export class View {
       c.top = size / (2 * ratio)
       c.bottom = -c.top
       const mid = cameraPoint(this.target, face!==undefined ? this.elevationZ : plan ? 0 : room ? (this.state.cut||h.config.height)/2 : 540)
-      c.position
-        .copy(mid)
-        .add(
-          new T.Vector3(
-            Math.cos(el) * Math.sin(az),
-            Math.sin(el),
-            Math.cos(el) * Math.cos(az),
-          ).multiplyScalar(24),
-        )
-      c.lookAt(mid)
-      c.updateProjectionMatrix()
+      const viewDir = new T.Vector3(
+        Math.cos(el) * Math.sin(az),
+        Math.sin(el),
+        Math.cos(el) * Math.cos(az),
+      )
+      if (!plan && face === undefined) {
+        const p = this.persp
+        this.camera = p
+        p.aspect = ratio
+        const halfH = size / (2 * ratio)
+        const dist = Math.max(1.4, halfH / Math.tan(rad(p.fov / 2)))
+        p.near = Math.max(0.2, dist - 14)
+        p.far = dist + 20
+        p.position.copy(mid).addScaledVector(viewDir, dist)
+        p.lookAt(mid)
+        p.updateProjectionMatrix()
+      } else {
+        this.camera = c
+        c.position.copy(mid).addScaledVector(viewDir, 24)
+        c.lookAt(mid)
+        c.updateProjectionMatrix()
+      }
     }
     const zoom = (mode==='walk'?this.walk.zoom:this.scale).toFixed(4)
     if (this.host.dataset.zoom !== zoom) this.host.dataset.zoom = zoom
@@ -593,19 +734,33 @@ export class View {
   // Both passes use the same camera, animated furniture, shadows and room clipping.
   // Only the finish-dependent geometry is cached separately for the original.
   private drawFinishes() {
-    const {beforeFinish,house,mode,cut,lid}=this.state
+    const {beforeFinish,house,mode,cut,lid,layout}=this.state
     const width = Math.round(this.width*this.beforeRatio)
     const renderer = this.renderer
     if (!beforeFinish || !width || renderer.xr.isPresenting) {
-      renderer.render(this.scene,this.camera)
+      const useAO =
+        !!this.composer &&
+        !!this.renderPass &&
+        !!this.gtaoPass &&
+        mode !== '2D' &&
+        layout.style.photoreal !== false &&
+        !renderer.xr.isPresenting &&
+        (this.camera as T.PerspectiveCamera).isPerspectiveCamera
+      if (useAO && this.composer && this.renderPass && this.gtaoPass) {
+        this.renderPass.camera = this.camera
+        this.gtaoPass.camera = this.camera
+        this.composer.render()
+      } else {
+        renderer.render(this.scene,this.camera)
+      }
       return
     }
     if (!this.original) {
       const root = new T.Group()
       const style=beforeFinish.style
       const doors=createDoors(house,style,mode,cut,lid)
-      const lights=createInteriorLights(house,style,mode)
-      root.add(shell(house,style,mode,cut,lid,()=>this.request()),
+      const lights=createInteriorLights(house,style,mode,this.software)
+      root.add(shell(house,style,mode,cut,lid,()=>this.request(),this.software),
         createBathDetails(house,style,mode,cut,lid,()=>this.request()),lights,doors.group)
       root.visible=false
       this.scene.add(root)
@@ -661,8 +816,8 @@ export class View {
       this.sun.color.set(preset.tint)
       this.sun.intensity=1.42*st.light*preset.beam
       this.hemi.color.set(preset.tint).lerp(new T.Color(preset.bulb),preset.ceiling*0.55)
-      this.hemi.intensity=(mode==='walk'?1.42:1.08)*st.light*(preset.sky+0.32*preset.ceiling)
-      this.scene.environmentIntensity=st.photoreal===false?0:0.34*preset.sky
+      this.hemi.intensity=(mode==='walk'?1.38:1.02)*st.light*(preset.sky+0.32*preset.ceiling)
+      this.scene.environmentIntensity=st.photoreal===false?0:0.42*preset.sky
       for(const child of lights.children){
         if(child instanceof T.PointLight){
           child.color.set(preset.bulb)
@@ -676,9 +831,9 @@ export class View {
     if (lampLevel > 0) sunCol.lerp(new T.Color(0x47546b), lampLevel * 0.78)
     this.sun.color.copy(sunCol)
     this.hemi.color.copy(sunCol)
-    this.hemi.intensity = (mode === 'walk' ? 1.42 : 1.08) * st.light * (1 - 0.78 * lampLevel)
-    this.sun.intensity = 1.44 * st.light * (1 - 0.86 * lampLevel)
-    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.34 * (1 - 0.72 * lampLevel)
+    this.hemi.intensity = (mode === 'walk' ? 1.38 : 1.02) * st.light * (1 - 0.78 * lampLevel)
+    this.sun.intensity = 1.46 * st.light * (1 - 0.86 * lampLevel)
+    this.scene.environmentIntensity = st.photoreal === false ? 0 : 0.42 * (1 - 0.72 * lampLevel)
     const warmLightCol = new T.Color('#fff4e4').lerp(new T.Color('#ffd399'), st.warm)
     for (const child of lights.children) {
       if (child instanceof T.PointLight) {
@@ -1401,6 +1556,10 @@ export class View {
     this.speakerAudio = null
     this.envRT?.dispose()
     this.envRT = null
+    this.gtaoPass?.dispose()
+    this.gtaoPass = null
+    this.composer?.dispose()
+    this.composer = null
     this.observer.disconnect()
     cancelAnimationFrame(this.frame)
     dispose(this.scene)
